@@ -1,0 +1,196 @@
+% ===========================================================================
+\section[Robustness]{Fault tolerance}\label{sec:robust}
+% ===========================================================================
+
+\begin{frame}{Mode search at a node}
+  \begin{columns}[T]
+    \begin{column}{.52\textwidth}
+      \begin{algorithm}[H]
+        \scriptsize
+        \caption{Mode search}
+        wait: 6\,s if never heard, else 8--10\,s (20\,s at a hand-set mode)\;
+        \lIf{own SDR delivers no samples}{wait for it; the hub has not moved}
+        order: hand-set, announced, lowest, previous, remembered (2\,h), then fastest first\;
+        \ForEach{mode in order}{
+          restart flowgraph ($\approx5$\,s), listen 4\,s\;
+          \lIf{any hub frame received}{stay; remember the mode}
+        }
+        after two empty rounds: wait 20\,s at the lowest mode between rounds\;
+      \end{algorithm}
+    \end{column}
+    \begin{column}{.44\textwidth}
+      \textbf{Beacon.} The hub transmits at least once per second (a poll addressed to no node), so any received hub frame proves that the hub is at this mode; 4\,s per mode suffice.
+
+      \medskip
+      \textbf{Search order.} A hub that loses a node drops to the lowest mode; a hub that has been running for some time has probably climbed.
+
+      \medskip
+      {\footnotesize 20 Nov: A started at 48k while the hub was at 96k; it found the hub at the fifth mode tried, after 44\,s.}
+    \end{column}
+  \end{columns}
+  \note[item]{Worst case for a full search over 5 modes: about $5\times(5+4)=45$\,s per round.}
+  \note[item]{Remembered mode: the last mode at which the hub was heard, kept for 2\,h across restarts.}
+  \note[item]{A node whose own SDR delivers no samples does not search: the fault is local.}
+\end{frame}
+
+\begin{frame}{Receiver relock at the current mode}
+  \begin{columns}[T]
+    \begin{column}{.50\textwidth}
+      \begin{algorithm}[H]
+        \scriptsize
+        \caption{Relock (v38)}
+        \If{no hub frame for 6\,s at this mode}{
+          \eIf{hub heard here since my last restart \textbf{and} own SDR delivering \textbf{and} no trial \textbf{and} last restart $\ge20$\,s ago}{
+            restart own receiver at the \emph{same} mode\;
+            \lIf{hub heard again in time}{done}
+            \lElse{the hub has moved: search}
+          }{search the modes}
+        }
+      \end{algorithm}
+    \end{column}
+    \begin{column}{.46\textwidth}
+      \textbf{Motivation.} 20 Nov 15:48: C stopped decoding 1\,s after the switch to 384k QPSK while A and B continued.
+      C searched five other modes first and rejoined after 90\,s.
+
+      \medskip
+      \textbf{Simulated:} rejoined after 11--13\,s, three times in succession, without a search.
+
+      \medskip
+      The conditions exclude a restart loop: the hub must have been heard since the last restart, and restarts are at least 20\,s apart.
+      Disabled with \opt{failover}, where a silent hub may have handed over.
+    \end{column}
+  \end{columns}
+  \note[item]{The demonstration configuration uses \opt{failover}, so relock is not active there; a node that loses the hub searches the modes.}
+  \note[item]{Case addressed: a receiver that stops decoding after a flowgraph restart while the link itself is good (node C on 20 Nov).}
+\end{frame}
+
+\begin{frame}{Process supervision by the launcher}
+  \begin{columns}[T]
+    \begin{column}{.50\textwidth}
+      \small
+      \code{run\_station.py} (started from the desktop dialog \code{launcher.py}):
+      \begin{enumerate}\setlength{\itemsep}{0pt}
+        \item check Python, packages and files; ping the SDR
+        \item write one flowgraph copy per mode (patch the tested \code{tranceiver.py})
+        \item start flowgraph and application as \emph{separate processes}; log both, ping, CPU
+        \item restart the flowgraph when required (table)
+        \item on a mode request: the application closes its ZeroMQ sockets, the launcher swaps the copy ($\approx4$\,s)
+        \item on exit: collect every log in \code{diag\_<station>\_<time>.zip}
+      \end{enumerate}
+    \end{column}
+    \begin{column}{.46\textwidth}
+      \footnotesize
+      \begin{tabular}{@{}L{31mm}L{29mm}@{}}
+        \toprule
+        Trigger & Action \\
+        \midrule
+        flowgraph exited & restart after 2\,s, with back-off if it keeps failing \\
+        RX chain frozen & restart immediately \\
+        level stream stopped for 12\,s & restart (application reports a stall) \\
+        hub decoded nothing for 60\,s after a restart (v38) & one further restart \\
+        SDR back after $>10$\,s away, flowgraph older (v38) & one restart 15\,s later \\
+        \bottomrule
+      \end{tabular}
+
+      \medskip
+      \normalsize
+      A GNU Radio crash or an SDR reset therefore does not end the application or its transfers.
+    \end{column}
+  \end{columns}
+  \src{v38 rows: on 27 Nov a flowgraph started while the hub's SDR was booting sent polls but decoded nothing for 3\,min.}
+  \note[item]{\code{tranceiver.py} (the tested flowgraph) is never regenerated; the copies differ only in the per-mode parameters.}
+  \note[item]{The diagnostic zip of every station is the input of \code{triage.py} (Results: test method).}
+\end{frame}
+
+\begin{frame}{Automatic receive gain at the hub (\opt{auto-gain})}
+  \begin{columns}[T]
+    \begin{column}{.52\textwidth}
+      \begin{algorithm}[H]
+        \scriptsize
+        \caption{\code{class AutoGain}}
+        manual gain; self-test: noise floor must move $\ge2$\,dB from max.\ to min.\ gain, else fixed 50\,dB\;
+        \ForEach{slot of node $n$}{
+          $\ell_0(n)\leftarrow$ reply level $-$ gain used\;
+          \lIf{reply above $-3$\,dBFS}{$\ell_0$ is a lower bound: reduce gain}
+        }
+        \eIf{all $\ell_0$ within 20\,dB}{one gain $g=-10-\max_n\ell_0(n)$ for all}{
+          per node, set before its poll: $g_n=-10-\ell_0(n)$\;
+          suggest \opt{tx-atten} for the loud node}
+        after 4 polls without signal: discard $\ell_0(n)$\;
+      \end{algorithm}
+    \end{column}
+    \begin{column}{.44\textwidth}
+      \textbf{Feasibility.} With polling the hub knows which node transmits next; with CSMA it would not.
+
+      \medskip
+      \textbf{One common gain where possible.} A gain change passes application $\to$ XML-RPC $\to$ flowgraph $\to$ Ethernet $\to$ radio;
+      at fast modes the next reply may begin at the previous node's gain.
+
+      \medskip
+      {\footnotesize Simulated with the 20 Nov levels, 10\,min: one gain 8.2--8.5\,MB; gain per turn 4.1--8.3\,MB; fixed 50\,dB 7.5--7.8\,MB.
+      The flowgraph starts at a fixed 50\,dB until the application takes over.}
+    \end{column}
+  \end{columns}
+  \note[item]{$\ell_0$: the node's level referred to 0\,dB gain, so it is independent of the gain in use. Target: $-10$\,dBFS for the loudest node.}
+  \note[item]{v39: a much weaker reading in an undecoded slot of a present node needs a second reading before the gain changes; a stronger reading still acts at once (27 Nov 13:41: a gain mis-step caused clipping).}
+  \note[item]{Within 20\,dB one common gain is used: the loudest node at $-10$\,dBFS, the weakest no lower than $-30$\,dBFS. Beyond that, the gain is set per node before its poll.}
+\end{frame}
+
+\begin{frame}[label=t-failover]{Hub failover (\opt{failover})}
+  \begin{columns}[T]
+    \begin{column}{.52\textwidth}
+      \begin{algorithm}[H]
+        \scriptsize
+        \caption{Successor of rank $r$}
+        hub E names successors in order and signs the list (RSA-PSS)\;
+        \If{no hub poll for $30+15(r-1)$\,s}{
+          go to the lowest mode and stay there (v38)\;
+          \If{listened there $6+25(r-1)$\,s and still no hub (v38)}{
+            swap frequencies, term$\leftarrow$term$+1$, poll\;}
+        }
+      \end{algorithm}
+      \footnotesize
+      Nodes accept the acting hub only if E endorsed it (E's key pinned at first contact),
+      authenticate again, and resend what was not confirmed.
+    \end{column}
+    \begin{column}{.44\textwidth}
+      \textbf{Terms.} If two hubs are heard, nodes follow the higher term (E wins a tie) and redirect the other, which steps down.
+
+      \medskip
+      \textbf{Return of E.} E first listens ($\approx$80\,s over all modes); then the acting hub hands back.
+      \opt{new-session} skips the listening at the start of a session.
+
+    \end{column}
+  \end{columns}
+  \say{If the hub stops, a successor named and signed by the hub takes over after a wait set by its rank, and the nodes accept it only with the hub's endorsement.}
+  \note[item]{Demonstration configuration: \opt{failover} on every PC, \opt{new-session} at the hub (v39 launcher defaults).}
+  \note[item]{Expected takeover at 48k: about 75\,s after the hub stops (backup: failover timeline).}
+  \note[item]{Swapping frequencies: the successor transmits on $f_1$ and receives on $f_2$, exactly as the hub did.}
+\end{frame}
+
+\begin{frame}{Hub placement by path gain (\opt{auto-hub})}
+  \begin{columns}[T]
+    \begin{column}{.50\textwidth}
+      \begin{enumerate}
+        \item Every 10\,min, when the network is quiet, each station in turn listens for 10\,s on the uplink frequency
+              (TX parked on an unused frequency, no flowgraph restart).
+        \item Together with the hub's own levels: a path gain for every pair.
+        \item Best hub: \[ h^\star=\arg\max_h\ \min_{n\ne h}\ \mathrm{PG}(h,n) \]
+        \item Move only if $\ge6$\,dB better than the current hub: lowest mode, planned role change; E remains a member.
+      \end{enumerate}
+    \end{column}
+    \begin{column}{.46\textwidth}
+      \textbf{Max--min criterion.} Every message crosses the hub and all stations share one mode,
+      so the hub's weakest link sets the rate for all.
+
+      \medskip
+      \textbf{6\,dB hysteresis.} Levels vary by a few dB; the margin prevents the role from oscillating.
+
+      \medskip
+      Requires \opt{failover} on every PC and \opt{auto-gain} at the hub (its levels form half of the table).
+      Not used in the demonstration configuration.
+    \end{column}
+  \end{columns}
+  \note[item]{The listening turns measure, at each candidate, the levels of the other stations' uplink bursts; the hub's own levels complete the table.}
+  \note[item]{Verified in the simulator (autohub suite) and in the real-time tests (\code{rt\_autohub.py}).}
+\end{frame}

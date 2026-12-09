@@ -1,0 +1,236 @@
+% ===========================================================================
+\section[ARQ]{Error control and traffic classes}\label{sec:arq}
+% ===========================================================================
+
+\begin{frame}{Segmentation into sessions of chunks}
+  \centering
+  \begin{tikzpicture}[node distance=4mm]
+    \node[blk] (m) {message\\\code{TXT:} \code{IMG:} \code{AUD:} \code{FIL:}};
+    \node[blk,right=of m] (e) {encryption\\\code{ENC:}+Fernet};
+    \node[blk,right=of e] (c) {segmentation into\\48-byte chunks};
+    \node[blk,right=of c] (s) {session: random id,\\class in bits 28--30};
+    \node[blk,right=of s] (q) {queue by class,\\sent when polled};
+    \foreach \a/\b in {m/e,e/c,c/s,s/q} \draw[arr] (\a)--(\b);
+  \end{tikzpicture}
+
+  \bigskip
+  \begin{columns}[T]
+    \begin{column}{.31\textwidth}
+      \textbf{Detection}\\ CRC-32 per frame; the flowgraph discards a failed frame. For the protocol, a damaged frame and a lost frame are equivalent.
+    \end{column}
+    \begin{column}{.31\textwidth}
+      \textbf{Repair}\\ Selective repeat per session: the receiver keeps what it has; the sender resends only what is reported missing.
+    \end{column}
+    \begin{column}{.31\textwidth}
+      \textbf{Scope}\\ One session per message \emph{per hop}. A$\to$B consists of A$\to$E and E$\to$B, each with its own ARQ.
+    \end{column}
+  \end{columns}
+  \medskip
+  \src{Go-back-N was rejected: it resends everything after the first loss, and air time is the scarcest resource.}
+  \note[item]{A session is identified by (source, 28-bit random id); index and total in every frame make each chunk self-describing.}
+  \note[item]{Maximum session: 65\,520 chunks (3.14\,MB); larger files are sent in parts.}
+  \note[item]{\emph{Why not stop-and-wait?} On a polled link every acknowledgement costs a turn; one ACK per frame would cut throughput by orders of magnitude.}
+\end{frame}
+
+\begin{frame}{Design decision: error control by ARQ, without FEC}
+  \small
+  \begin{columns}[T]
+    \begin{column}{.47\textwidth}
+      \textbf{Where FEC is advantageous}
+      \begin{itemize}
+        \item \emph{Real-time traffic}: a late frame is as useless as a lost one, so redundancy must travel with the data.
+        \item \emph{Long propagation delay} (satellite, deep space): every retransmission costs a long round trip.
+      \end{itemize}
+      \smallskip
+      \textbf{Its cost:} redundancy in \emph{every} frame, damaged or not, and a decoder in the receive chain.
+    \end{column}
+    \begin{column}{.49\textwidth}
+      \textbf{Ether}
+      \begin{itemize}
+        \item Stations 1--5\,m apart: propagation delay $\approx$17\,ns.
+        \item Messages, pictures, voice clips and files tolerate the delay of a retransmission.
+        \item A lost chunk is resent at a later poll, a short delay compared with transfers of seconds to minutes.
+        \item ARQ spends air time only on frames that were actually lost.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \medskip
+  \begin{block}{Observations on the radios}
+    \footnotesize
+    Losses occurred as whole frames or bursts (first reply after a mode change, clipping, an SDR leaving the network),
+    not as scattered bit errors within frames; FEC cannot recover a frame whose access code was never detected.
+    CRC-32 detects, selective repeat repairs, and the rate ladder steps down when a link degrades.
+  \end{block}
+  \src{FEC or hybrid ARQ would be justified if live audio or video streams were added.}
+  \note[item]{Team decision: FEC suits real-time traffic and channels with long propagation delay; our traffic is delay-tolerant and our round trip is set by polling, not by propagation.}
+  \note[item]{A code of rate $r$ reduces the throughput of every frame by the factor $r$, including the frames that would have arrived intact.}
+  \note[item]{\emph{Coding gain would allow higher modes at lower SNR?} It would shift the SNR thresholds, but the losses observed were dominated by synchronisation and burst failures, which FEC does not repair; the rate ladder already adapts to the SNR.}
+  \note[item]{Hybrid ARQ for live streams is listed under further work.}
+\end{frame}
+
+\begin{frame}[label=t-arq]{Selective-repeat ARQ in rounds}
+  \begin{columns}[c]
+    \begin{column}{.50\textwidth}
+      \centering
+      \begin{tikzpicture}[->,>=Stealth,node distance=17mm,
+          every state/.style={draw=navy!70,fill=lightnavy,minimum size=11mm,font=\scriptsize}]
+        \node[state,initial,initial text={}] (S) {SEND};
+        \node[state,right=of S] (W) {WAIT};
+        \node[state,above right=6mm and 14mm of W,accepting] (D) {DONE};
+        \node[state,below right=6mm and 14mm of W] (F) {FAILED};
+        \path (S) edge[bend left] node[above,font=\tiny]{queue empty} (W)
+              (W) edge[bend left] node[below,font=\tiny,align=center]{status lists\\missing chunks} (S)
+              (W) edge node[above left,font=\tiny]{all ACK} (D)
+              (W) edge node[below left,font=\tiny]{give up} (F);
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{.48\textwidth}
+      \begin{itemize}
+        \item One status exchange per round instead of an ACK per frame: on a polled link every exchange costs a turn.
+        \item The hub requests status in POLL (up to 8 sessions), a node in END.
+        \item Every report carries a round reference; a late report from an earlier round is ignored.
+        \item The last 48 chunks of a resend round, and messages of $\le4$ chunks, are sent twice.
+      \end{itemize}
+      \footnotesize
+      \textbf{Termination:} 16 unanswered status requests; receiver absent for 60\,s (bulk 120\,s; relayed by the hub 10\,min);
+      6 rounds without progress; 40 rounds.
+    \end{column}
+  \end{columns}
+  \backup{bk-rounds}
+  \say{Reliable delivery is selective-repeat ARQ in rounds: the sender sends every chunk, the receiver reports which are missing, only those are resent, and the session ends with an ACK.}
+  \note[item]{\emph{Why selective repeat?} Losses are scattered frames and every feedback exchange costs a poll; only the missing chunks are resent, once per round.}
+  \note[item]{Expected rounds for $N$ chunks at loss $p$: about $\log N/\log(1/p)$, e.g.\ 3 rounds for 300\,KB at 3\,\% (backup).}
+  \note[item]{Tail duplicates: a chunk sent twice is lost with probability $p^2$ (0.09\,\% at $p=3\,\%$), which avoids extra rounds for the last few chunks.}
+  \note[item]{Measured, 20 Nov 14:53: 1.49\,MB broadcast to A, B and C at 768k QPSK, 33\,273 frames for 31\,783 chunks (5\,\% extra), 3 rounds.}
+\end{frame}
+
+\begin{frame}[fragile]{Status reports: bitmap (NACK) or list (SNACK)}
+  \centering
+  \begin{tikzpicture}
+    \node[fld,minimum width=12mm] (r1) at (0,0) {round ref\\2\,B};
+    \node[fld,minimum width=12mm,right=0 of r1] (f1) {first\\2\,B};
+    \node[fld,minimum width=86mm,right=0 of f1,font=\scriptsize] {NACK: bitmap of the next 344 chunks (1 = missing), 43\,B};
+    \node[fld,minimum width=12mm] (r2) at (0,-10mm) {round ref\\2\,B};
+    \node[fld,minimum width=12mm,right=0 of r2] (f2) {first\\2\,B};
+    \node[fld,minimum width=12mm,right=0 of f2] (s2) {span\\2\,B};
+    \node[fld,minimum width=74mm,right=0 of s2,font=\scriptsize] {SNACK: up to 20 missing chunk numbers, 40\,B};
+  \end{tikzpicture}
+
+  \bigskip
+  \begin{columns}[T]
+    \begin{column}{.31\textwidth}
+      \textbf{Sparse losses: list.} At 3\,\% loss, 20 missing chunks span $\approx$700 chunks, twice the range of a bitmap.
+    \end{column}
+    \begin{column}{.31\textwidth}
+      \textbf{Dense losses: bitmap.} A bitmap always covers 344 chunks, so the number of report frames never exceeds that of bitmaps alone.
+    \end{column}
+    \begin{column}{.31\textwidth}
+      \textbf{Short reports.} ACK: nothing missing. UNKNOWN: session never seen (every chunk missing).
+    \end{column}
+  \end{columns}
+  \src{\code{status\_ranges()} chooses per range. Lists since v25: with bitmaps only, a status too long for one reply (over 18\,000 chunks at 48k) made the sender resend everything beyond it.}
+  \note[item]{Both formats fit in one 48-byte payload: 2+2+43 = 47\,B and 2+2+2+40 = 46\,B.}
+  \note[item]{A large file at low loss has few missing chunks spread over a wide range; a list describes them with far fewer report frames than bitmaps of 344 chunks each.}
+\end{frame}
+
+\begin{frame}{Broadcast ARQ and relaying through the hub}
+  \begin{columns}[T]
+    \begin{column}{.47\textwidth}
+      \begin{algorithm}[H]
+        \scriptsize
+        \caption{Broadcast session}
+        send each chunk once; every node listens\;
+        \Repeat{every receiver has acknowledged or failed}{
+          request status from each receiver\;
+          \ForEach{receiver}{
+            \lIf{no report yet}{not counted; request again}
+            \lElseIf{nothing missing}{close it (ACK)}
+          }
+          next round $\leftarrow\bigcup$ missing of the reporters\;
+          resend; last 48 chunks twice\;
+        }
+      \end{algorithm}
+      {\scriptsize Corrected on 20 Nov: a receiver whose report was late had been counted as missing every chunk
+      (video part 4: 40\,000 of 50\,109 chunks resent).}
+    \end{column}
+    \begin{column}{.50\textwidth}
+      \centering
+      \begin{tikzpicture}[y=-5.5mm,font=\tiny]
+        \foreach \x/\n in {0/A,2.4/E,4.8/B} {\node[font=\scriptsize\bfseries] at (\x,0) {\n}; \draw[mid] (\x,.5)--(\x,8.3);}
+        \draw[arr] (2.4,1)--(0,1) node[midway,above]{POLL, $G$=1000};
+        \draw[darr,accent] (0,2)--(2.4,2) node[midway,above]{data, END};
+        \draw[arr] (2.4,2.6)--(4.8,2.6) node[midway,above]{each chunk at once};
+        \draw[arr] (2.4,3.8)--(0,3.8) node[midway,above]{ACK (\checkmark)};
+        \draw[arr] (2.4,5)--(4.8,5) node[midway,above]{POLL + status req.};
+        \draw[darr,accent] (4.8,6)--(2.4,6) node[midway,above]{ACK};
+        \draw[arr] (2.4,7.2)--(0,7.2) node[midway,above]{DELIVERED (\checkmark\checkmark)};
+      \end{tikzpicture}
+
+      \footnotesize Cut-through: the second hop starts with the first chunk, so a long file takes about one hop time.
+      The hub holds the complete message and retries for up to 10\,min if B is absent.
+    \end{column}
+  \end{columns}
+  \note[item]{A broadcast chunk must be resent if any receiver missed it: with 3 receivers at 3\,\% loss, 8.7\,\% of the chunks in round 1.}
+  \note[item]{The hub, not A, is the sender of hop 2, so A's turn ends as soon as the hub has the chunks.}
+  \note[item]{Simulated three-node broadcast at 768k after the correction: 11--51\,\% extra frames (18--72\,\% before).}
+\end{frame}
+
+\begin{frame}[label=t-classes]{Traffic classes}
+  \begin{columns}[T]
+    \begin{column}{.50\textwidth}
+      \scriptsize
+      \begin{tabular}{@{}lL{22mm}L{17mm}r@{}}
+        \toprule
+        Class & Content & Service & Wt. \\
+        \midrule
+        0 control & keys, receipts, ACKs, cancels & always first & 16 \\
+        1 urgent & marked by the user & node polled at once & 8 \\
+        2 text & chat & short: by class & 8 \\
+        3 audio & sound clips & WRR & 4 \\
+        4 image & pictures & WRR & 2 \\
+        5 file & files, parts & WRR & 1 \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{.47\textwidth}
+      \begin{itemize}
+        \item Short first: a session with $\le12$ chunks queued is sent before any long session.
+        \item Long sessions share the remaining capacity by weighted round-robin (work-conserving).
+        \item The class is carried in the session id, outside the encryption: the hub schedules traffic it cannot read (the type is visible, the content is not).
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \bigskip
+  \say{Six traffic classes: control and chat always go first, and long transfers share the rest by weighted round-robin, so a file keeps moving while a picture or a voice message gets a larger share.}
+  \note[item]{Shares at one sender while all three are queued: voice $4/7$, picture $2/7$, file $1/7$ of what short traffic leaves; picture and file alone: $2/3$ and $1/3$. Under strict priority the file would not move until the others had finished.}
+  \note[item]{Three nodes uploading at once is decided at the hub: a node with a higher class waiting gets its turn earlier and for longer (2\,s per class).}
+  \note[item]{Short-first keeps chat responsive during a large transfer.}
+  \note[item]{Urgent (class 1) is end to end: the ``!'' header marks it at the source; the hub polls that node at once.}
+\end{frame}
+
+\begin{frame}{Filling the grant at a node}
+  \begin{columns}[T]
+    \begin{column}{.55\textwidth}
+      \begin{algorithm}[H]
+        \scriptsize
+        \caption{\code{NodeEngine.\_respond}}
+        \lIf{POLL older than 0.15\,s}{skip it (no late reply)}
+        status frames requested by the hub\;
+        control: ACKs; a cancel twice, in three bursts\;
+        short sessions, most important class first\;
+        long sessions by WRR 16:8:8:4:2:1 until $G$ is used\;
+        END twice: queued, urgent, best class, status wanted, flags\;
+        hand to the pacer: lead-in, frames, trail\;
+      \end{algorithm}
+    \end{column}
+    \begin{column}{.41\textwidth}
+      \textbf{Late polls.} A reply to a poll older than 0.15\,s could overlap the next node's turn, so it is not sent; the hub polls again.
+      After three skipped polls the user is warned (slow PC).
+
+      \medskip
+      \textbf{Hub side.} END reports the best class waiting at each node, so the scheduler serves the most important traffic first.
+    \end{column}
+  \end{columns}
+  \note[item]{The 0.15\,s limit is what keeps polling collision-free despite host latency: the hub's deadline assumes a prompt reply.}
+  \note[item]{The WRR weights 16:8:8:4:2:1 correspond to classes 0--5.}
+\end{frame}

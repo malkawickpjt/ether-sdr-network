@@ -1,0 +1,358 @@
+% ===========================================================================
+\section[Backup]{Backup slides}
+% ===========================================================================
+
+\begin{frame}[label=bk-index]{Backup slides}
+  \begin{columns}[T]
+    \begin{column}{.48\textwidth}
+      \begin{itemize}
+        \item \hyperlink{bk-ref}{References}
+        \item \hyperlink{bk-rates}{Throughput at 768\,kS/s: BPSK and QPSK}
+        \item \hyperlink{bk-ted}{Timing detector: why Mueller \& M\"uller}
+        \item \hyperlink{bk-eff}{Polling efficiency: model and measurements}
+        \item \hyperlink{bk-rounds}{ARQ rounds: expected number and overhead}
+        \item \hyperlink{bk-case}{Rate controller log, 20 Nov 14:45}
+        \item \hyperlink{bk-pilot}{Pilot SNR estimator (\opt{pilot})}
+      \end{itemize}
+    \end{column}
+    \begin{column}{.48\textwidth}
+      \begin{itemize}
+        \item \hyperlink{bk-copies}{Flowgraph copies and the as-run \code{.grc}}
+        \item \hyperlink{bk-launch}{Starting a station: launcher and commands}
+        \item \hyperlink{bk-names}{User names}
+        \item \hyperlink{bk-fo}{Failover: timeline and parameters}
+        \item \hyperlink{bk-sim}{Simulator coverage}
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \note[item]{Each backup slide has a ``back'' button to this index.}
+\end{frame}
+
+\begin{frame}[label=bk-ref]{References}
+  \footnotesize
+  \begin{thebibliography}{9}
+    \bibitem{bg} D.~Bertsekas, R.~Gallager. \emph{Data Networks}, 2nd ed. Prentice Hall, 1992. (ARQ, polling, multiaccess)
+    \bibitem{proakis} J.~G.~Proakis, M.~Salehi. \emph{Digital Communications}, 5th ed. McGraw-Hill, 2008.
+    \bibitem{mm} K.~H.~Mueller, M.~M\"uller. Timing recovery in digital synchronous data receivers.
+      \emph{IEEE Trans.\ Commun.}, 24(5):516--531, 1976.
+    \bibitem{gardner} F.~M.~Gardner. A BPSK/QPSK timing-error detector for sampled receivers.
+      \emph{IEEE Trans.\ Commun.}, 34(5):423--429, 1986.
+    \bibitem{wilson} E.~B.~Wilson. Probable inference, the law of succession, and statistical inference.
+      \emph{J.\ Amer.\ Statist.\ Assoc.}, 22(158):209--212, 1927.
+    \bibitem{rfc8017} K.~Moriarty et al. PKCS \#1: RSA Cryptography Specifications Version 2.2. RFC 8017, 2016. (OAEP, PSS)
+    \bibitem{fernet} Fernet specification. \url{https://github.com/fernet/spec}
+    \bibitem{ad9363} Analog Devices. AD9363 RF Agile Transceiver, data sheet.
+    \bibitem{gr} GNU Radio project, version 3.10. \url{https://www.gnuradio.org}
+  \end{thebibliography}
+  \note[item]{Polling and ARQ analysis: Bertsekas and Gallager, chapters on ARQ and multiaccess. Timing recovery: Mueller--M\"uller in every mode (QPSK after a first Costas loop); Gardner was tried in v31 and dropped.}
+  \back{bk-index}
+\end{frame}
+
+\begin{frame}[label=bk-rates]{Throughput at 768\,kS/s: BPSK and QPSK}
+  \begin{columns}[T]
+    \begin{column}{.48\textwidth}
+      \textbf{BPSK}\small
+      \begin{align*}
+        R_s &= 768\,000/4 = 192\,000\ \text{Bd}\\
+        T_{\text{frame}} &= 72\cdot8/192\,000 = 3.0\ \text{ms}\\
+        R_{\text{payload}} &= 384\ \text{bit}/3.0\ \text{ms}\\ &= 128\ \text{kbit/s}=16.0\ \text{kB/s}
+      \end{align*}
+      Measured 20 Nov 13:48 (47-byte payload, ceiling 15.7\,kB/s): 1.49\,MB in 97.8\,s $=15.3$\,kB/s, 97\,\%.
+    \end{column}
+    \begin{column}{.48\textwidth}
+      \textbf{QPSK, four chunks per packet}\small
+      \begin{align*}
+        T_{\text{pkt}} &= 216\cdot8/(192\,000\cdot2) = 4.5\ \text{ms}\\
+        R_{\text{payload}} &= 1536\ \text{bit}/4.5\ \text{ms}\\ &= 341\ \text{kbit/s}=42.7\ \text{kB/s}
+      \end{align*}
+      One chunk per frame: 256\,kbit/s; with the 47-byte payload of 20 Nov: 250.7\,kbit/s (31.3\,kB/s).
+      Video part 1 ran at 29.4\,kB/s (94\,\%).
+    \end{column}
+  \end{columns}
+  \back{bk-index}
+  \note[item]{The ceilings exclude polls, END, status reports and lead-ins, which share the air time.}
+  \note[item]{On 20 Nov (v37) each frame carried one chunk with a 47-byte payload; since protocol 8 (26 Nov) a QPSK packet carries four 48-byte chunks.}
+\end{frame}
+
+\begin{frame}[label=bk-ted]{Timing detector: why Mueller \& M\"uller, not Gardner}
+  \begin{columns}[T]
+    \begin{column}{.52\textwidth}
+      \textbf{What decides in our receiver}\par\smallskip
+      \scriptsize
+      \begin{itemize}\setlength{\itemsep}{2pt}
+        \item \textbf{The level at the detector varies:} under one common gain nodes arrive up to 20\,dB apart,
+          and the AGC (rate $10^{-4}$, $\approx$2\,500 symbols) amplifies at most 2$\times$.
+        \item \textbf{M\&M's error grows with the amplitude $A$} (unit-size decisions); Gardner's, early--late's
+          and the signal$\times$slope ML detector's with $A^2$.
+        \item $A$ 10$\times$ too small: loop gain $\div$10 for M\&M, $\div$100 for Gardner. Lock in $\approx$640
+          instead of $\approx$64 symbols, against $\approx$6\,400 for Gardner; the default lead-in is
+          $\approx$1\,700 BPSK symbols.
+        \item \textbf{Timing noise does not decide:} without a matched filter the two are within 1.3\,dB at
+          8--20\,dB per sample (Gardner slightly better); M\&M has the least self-noise.
+        \item \textbf{M\&M's need for the carrier phase} is met by the first Costas loop (v32).
+      \end{itemize}
+    \end{column}
+    \begin{column}{.44\textwidth}
+      \textbf{Tested on the radios}\par\smallskip
+      \footnotesize
+      \begin{tabular}{@{}p{14mm}p{40mm}@{}}
+        8 Oct & ML detector with a matched-filter bank: node A flipped online/offline at the hub \\[2pt]
+        15 Oct & Gardner + RRC matched filter (v31): decoded nothing, even at $-7$\,dBFS \\[2pt]
+        20 Nov & M\&M after a first Costas loop: 768k QPSK 20\,min, three nodes \\[2pt]
+        27 Nov, 1 Dec & 384k QPSK trials passed \\
+      \end{tabular}
+
+      \medskip
+      The model's 6\,dB advantage for ``Gardner + matched filter'' is the matched filter's (noise bandwidth
+      4$\times$ smaller), not the detector's.
+    \end{column}
+  \end{columns}
+  \back{bk-index}
+  \note[item]{Loop numbers: GNU Radio symbol sync with loop bandwidth $\omega_nT=0.0628$, damping 1, expected TED gain 1; settling $\approx 4/(\zeta\omega_n T)\approx 64$ symbols. A gain $g$ times too small scales $\omega_n$ and $\zeta$ by $\sqrt g$, so settling grows as $1/g$.}
+  \note[item]{Noise figures: our calculation with the real pulse (RRC 0.35, sps 4, no RX matched filter), GNU Radio's detector formulas, open loop at the lock point; timing noise $=S_e(0)/K^2$. At 12\,dB per sample both give about 4\,\% of a symbol rms with this loop.}
+  \note[item]{Other detectors: zero-crossing and modified M\&M are decision-directed like M\&M (same phase need, no gain); Oerder--Meyr has no GNU Radio 3.10 block; the MSK/GMSK detectors are not for PSK.}
+  \note[item]{References: Mueller and M\"uller 1976; Gardner 1986 (see References).}
+\end{frame}
+
+\begin{frame}[label=bk-eff]{Polling efficiency with one uploader and two idle nodes}
+  \begin{columns}[T]
+    \begin{column}{.56\textwidth}
+      \small
+      \textbf{Model} (the hub's rules, measured fixed costs):
+      \begin{enumerate}
+        \item idle poll, hub's model: 3 lead-in, 2 POLL, 2 END packets $+\,2\times(30+21+20)$\,ms $\approx0.2$\,s
+        \item idle-poll period: $\max\!\left(4\,\text{s},\ 2\times0.2/0.25\right)=4$\,s
+        \item measured fixed cost: $\approx0.5$\,s per turn, $\approx0.4$\,s per idle poll;
+              the idle polls take $2\times0.4/4=20\,\%$ of the time
+        \item uploader's turn: at most 1000 frames of air time
+      \end{enumerate}
+      \[
+        \eta\approx0.8\cdot\frac{\text{data per turn}}{\text{data per turn}+0.5\,\text{s}}
+      \]
+      \footnotesize
+      \begin{tabular}{@{}llr@{}}
+        \toprule
+        Mode & data per turn & $\eta$ \\
+        \midrule
+        384k QPSK, packed (v39) & 1333 chunks: 3.0\,s & 69\,\% \\
+        768k QPSK, unpacked (v37) & 1000 frames: 1.5\,s & 60\,\% \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{.41\textwidth}
+      \small
+      \textbf{Measured}
+      \begin{itemize}
+        \item 1 Dec 13:51, 384k QPSK (v39): 2.25\,MB from A in 151\,s, 14.9 of 21.3\,kB/s: \textbf{70\,\%}, B and C idle.
+        \item 20 Nov 14:55, 768k QPSK (v37, 47-byte payload): 11.4 of 31.3\,kB/s: \textbf{37\,\%}, B and C idle;
+              A was clipping at the hub, so polls went unanswered and lost frames were resent.
+      \end{itemize}
+      \medskip
+      The fixed cost of a turn is set by the PCs, not by the radio: bulk data need long turns, chat needs frequent short ones.
+    \end{column}
+  \end{columns}
+  \back{bk-index}
+  \note[item]{Idle-poll model: 3 lead-in packets, POLL twice, END twice, plus $2\times(30+21+20)$\,ms of modelled host latencies; about 0.15\,s at 768k, 0.2\,s at 384k QPSK.}
+  \note[item]{Grant: 1000 frames of air time; with four chunks per packet that is 1333 chunks. A turn alone may last 4\,s, so the grant is the limit at these modes.}
+  \note[item]{1 Dec: \code{RX-DONE} in the hub's log, 46\,852 chunks in 151.2\,s (14\,877\,B/s); mode payload rate 171\,kbit/s = 21.3\,kB/s.}
+  \note[item]{20 Nov: A answered 84\,\% of its polls that afternoon and lost 7--28\,\% of its frames.}
+\end{frame}
+
+\begin{frame}[label=bk-rounds]{ARQ rounds: expected number and overhead}
+  \begin{columns}[T]
+    \begin{column}{.50\textwidth}
+      300\,KB file: $N=6\,384$ chunks, independent loss $p=3\,\%$, one receiver.
+      After round $k$ about $Np^k$ chunks are missing.
+
+      \medskip
+      \centering\footnotesize
+      \begin{tabular}{@{}rrr@{}}
+        \toprule
+        Round & Sent & Missing after \\
+        \midrule
+        1 & 6\,384 & $\approx192$ \\
+        2 & 192 & $\approx6$ \\
+        3 & 6 & $\approx0.2$ \\
+        \midrule
+        $\Sigma$ & $\approx6\,582$ & $=N/(1-p)$ \\
+        \bottomrule
+      \end{tabular}
+      \[
+        \text{rounds}\approx\frac{\log N}{\log(1/p)}=2.5\ \to\ 3
+      \]
+    \end{column}
+    \begin{column}{.46\textwidth}
+      \textbf{Broadcast to three nodes.} A chunk is resent if any receiver missed it:
+      $1-(1-p)^3=8.7\,\%$ in round 1.
+
+      \medskip
+      \textbf{Measured} (20 Nov 14:53): 1.49\,MB to A, B, C at 768k QPSK, 33\,273 frames for 31\,783 chunks (5\,\% extra), 3 rounds.
+
+      \medskip
+      \textbf{Tail duplicates.} A chunk sent twice is lost with probability $p^2=0.09\,\%$.
+      The last 48 chunks of a resend round, and messages of $\le4$ chunks, are therefore sent twice.
+    \end{column}
+  \end{columns}
+  \back{bk-index}
+  \note[item]{Total transmissions $N/(1-p)$: the minimum for any ARQ scheme with independent losses; selective repeat attains it, apart from the tail duplicates.}
+  \note[item]{Each round costs at least one status exchange, i.e.\ a poll of the receiver.}
+\end{frame}
+
+\begin{frame}[label=bk-case]{Rate controller log, 20 Nov 14:45 (hub \code{protocol.log})}
+  \footnotesize
+  \begin{tabular}{@{}lL{120mm}@{}}
+    \toprule
+    14:45:53 & announce 96k: B 90\,\% of polls answered, 0.0\,\% frames lost \\
+    14:46:03 & running at 96k after a 4.0\,s restart; trial passed after 16\,s (B 8 of 8 polls) \\
+    14:49:53 & announce 192k: A 100\,\%/0.5\,\%, B 100\,\%/3.6\,\%, C 93\,\%/0.0\,\% \\
+    14:50:08 & trial started; passed at 14:50:54 (47\,s): A lost 7.5\,\% of 1675 frames, within the BPSK limit (20\,\%) \\
+    14:50:55 & hold: ``not going up to 192k QPSK: A$\to$hub loses 16.7\,\% (needs $\le3\,\%$)'' (v37 rule) \\
+    14:52:01 & 768k QPSK by hand: all three confirmed within 1.3\,s, running 9\,s after the selection \\
+    15:02:12 & 11.6\,MB video broadcast at 768k QPSK \\
+    \bottomrule
+  \end{tabular}
+
+  \bigskip
+  \normalsize
+  Trial duration of 47\,s: a verdict requires 8 polls of every node, and while A uploaded in long turns, B and C were polled only every few seconds.
+  Hold at 192k BPSK: A clipped the hub (0\,dBFS), so its loss did not depend on the mode. Since v38 the hub tries the next mode regardless.
+  \back{bk-index}
+  \note[item]{This log motivated the v38 default policy (``Rate-control thresholds'' slide).}
+\end{frame}
+
+\begin{frame}[label=bk-pilot]{Pilot SNR estimator (\opt{pilot})}
+  \begin{columns}[T]
+    \begin{column}{.50\textwidth}
+      \begin{itemize}
+        \item Every frame starts with 64 known bits (access code and length twice): pilots.
+        \item 65 known symbols $\Rightarrow$ SNR even when the CRC fails.
+        \item CRC passed: all 577 symbols known; a 5-tap channel fit separates noise from ISI.
+        \item Median per link over 20\,s; nodes report the downlink SNR in END.
+      \end{itemize}
+    \end{column}
+    \begin{column}{.46\textwidth}
+      \textbf{Prediction for the next mode}: doubling $R_s$ doubles the noise bandwidth (+3\,dB noise); ISI unchanged.
+      \[
+        \mathrm{SINR}_{\text{next}}=\frac{S}{2N+I}
+      \]
+      Not tried if below 7\,dB (BPSK) or 11\,dB (QPSK); with 6\,dB in hand it is tried without waiting for traffic.
+      The evaluation hub uses \opt{pilot-no-gate} (thresholds not calibrated on hardware).
+    \end{column}
+  \end{columns}
+  \back{bk-index}
+  \note[item]{The thresholds lie at the decoder's waterfall: 576-bit frames are lost about half the time at 7\,dB (BPSK) and 10\,dB (QPSK).}
+  \note[item]{\opt{pilot-no-gate}: SNR is measured and logged, but does not block a step up.}
+\end{frame}
+
+\begin{frame}[label=bk-copies]{Flowgraph copies and the as-run \code{.grc}}
+  \begin{columns}[T]
+    \begin{column}{.50\textwidth}
+      For each mode in \opt{rates} the launcher writes \code{tranceiver\_station\_<role>\_<mode>.py} from the tested
+      \code{tranceiver.py} and checks that each copy contains:
+      \begin{itemize}
+        \item sample rate, resampling factor, filters, TX bandwidth
+        \item QPSK: DQPSK, a first order-4 Costas loop before the symbol sync, order-4 Costas after it, 204-byte packets
+        \item fixed-length packet sync, level tap, XML-RPC gain/frequency control
+        \item pilot estimator (\opt{pilot}); the window opens behind the chat
+      \end{itemize}
+    \end{column}
+    \begin{column}{.46\textwidth}
+      \textbf{For GNU Radio Companion:} folder \code{grc\_as\_run/}\\
+      {\footnotesize\ttfamily ether\_hub\_48k\_bpsk.grc, ether\_hub\_768k\_qpsk.grc,\\ ether\_node\_48k\_bpsk.grc, ether\_node\_768k\_qpsk.grc}
+
+      \medskip
+      Generated with GRC~3.10.12's own code from the running flowgraph; their netlists were compared with the
+      launcher's copies: identical apart from default frequencies.
+
+      \medskip
+      {\footnotesize Open them to show the chains; start the network with \code{run\_station.py}.
+      Never generate code from \code{tranceiver23.grc}: its output file is \code{tranceiver.py}, and the \code{.grc} has diverged from the tested flowgraph.}
+    \end{column}
+  \end{columns}
+  \back{bk-index}
+  \note[item]{The \code{.grc} files are for inspection in GNU Radio Companion; the network runs the \code{.py} copies.}
+\end{frame}
+
+\begin{frame}[label=bk-launch]{Starting a station: launcher and commands}
+  \footnotesize
+  Desktop icon \emph{Ether} $\to$ \code{launcher.py}: station, user name, SDR address, band, speed (Automatic with ladder, or a fixed mode),
+  pilot, hub gain; advanced: packing, careful policy, failover, best-placed hub, new session. The launcher shows and runs (v39 defaults):
+
+  \medskip
+  \begin{block}{Hub}
+    \ttfamily\scriptsize
+    python run\_station.py hub -{}-tx-freq 2424.5e6 -{}-rx-freq 2449.5e6 -{}-auto-gain -{}-pilot-no-gate\\
+    \quad -{}-adaptive-rate -{}-rates 48000b,96000b,192000b,192000q,384000q -{}-samp-rate 48000\\
+    \quad -{}-nodes A,B,C -{}-failover -{}-new-session
+  \end{block}
+  \begin{block}{Node}
+    \ttfamily\scriptsize
+    python run\_station.py node -{}-node A -{}-tx-freq 2449.5e6 -{}-rx-freq 2424.5e6 -{}-pilot\\
+    \quad -{}-adaptive-rate -{}-rates 48000b,96000b,192000b,192000q,384000q -{}-samp-rate 48000 -{}-failover
+  \end{block}
+  \medskip
+  Same folder and the same frequencies, \opt{rates} and \opt{packing} on every PC; \code{preflight.py} prints a folder fingerprint for comparison.
+  \back{bk-index}
+  \note[item]{\opt{nodes} lists the nodes the hub expects; unlisted nodes are probed only every 30\,s.}
+  \note[item]{768k QPSK is not in the ladder; it can be selected by hand from the hub's mode menu.}
+\end{frame}
+
+\begin{frame}[label=bk-names]{User names}
+  \begin{itemize}
+    \item \opt{name}, or ``Your name'' in the launcher: up to 16 characters (letters, digits, space, \code{. \_ -}).
+    \item Sent once to the hub after the node's login (internal message \code{NAME}).
+    \item The hub keeps names unique (case-insensitive; the first keeps it; the hub's own name takes precedence) and sends the list to every node (\code{NMS:}).
+    \item Windows show ``Falcon (A)'', ``Orion (hub E)''. Every frame still carries the 4-bit address, so delivery remains unambiguous.
+  \end{itemize}
+  \back{bk-index}
+  \note[item]{Names are a display feature only; addressing and keys use the station letters.}
+\end{frame}
+
+\begin{frame}[label=bk-fo]{Failover: timeline and parameters}
+  \footnotesize
+  \begin{tabular}{@{}lL{100mm}@{}}
+    \toprule
+    Parameter & Value \\
+    \midrule
+    successor wait & no hub poll for $30+15(r-1)$\,s (rank $r$) \\
+    at the lowest mode (v38) & a due successor goes there and stays; takes over after $6+25(r-1)$\,s of listening there \\
+    acting hub without nodes & gives the role up after 60\,s with no node (+20\,s per rank) \\
+    E restarts & listens: 48k 12\,s, other modes 9\,s each; reclaims if its acting hub is silent for 25\,s; \opt{new-session}: hub at once \\
+    terms & stored on every PC; the higher term wins; E wins a tie; nodes redirect the lower-term hub \\
+    trust & E's key pinned at first contact; successor list signed with RSA-PSS (SHA-256) \\
+    \bottomrule
+  \end{tabular}
+
+  \bigskip
+  \normalsize
+  \textbf{Test procedure.} Hub and nodes on separate PCs; wait for ``[Failover] \ldots\ successor \#$k$'' on every node; then stop the hub.
+  The takeover is expected within about 75\,s when the network is at 48k.
+  \back{bk-index}
+  \note[item]{Rank 1 successor at 48k: 30\,s without a poll, then 6\,s of listening at the lowest mode, plus mode search and joining of the nodes.}
+\end{frame}
+
+\begin{frame}[label=bk-sim]{Simulator coverage}
+  \small
+  \begin{columns}[T]
+    \begin{column}{.48\textwidth}
+      \code{netsim.py} runs the real protocol engine (\code{sdr\_link.py}) against a simulated air interface and flowgraph:
+      \begin{itemize}
+        \item per-link loss, SNR limits, clipping, latencies, restarts of 4--5\,s
+        \item suites per feature: polling, ARQ, broadcast, parts, rate ladder, gain, failover, auto-hub, names
+        \item every test-day problem becomes a scenario first (e.g.\ \code{v38\_fo\_scan}: three acting hubs before the correction, one after)
+        \item scale (\code{test\_scale.py}): 10 and 14 nodes, 5\,min at 5\,\% frame loss: every message delivered, no collisions
+      \end{itemize}
+    \end{column}
+    \begin{column}{.48\textwidth}
+      \textbf{Not modelled}
+      \begin{itemize}
+        \item Wi-Fi and Bluetooth interference at 2.4\,GHz
+        \item faults of the radios themselves (an SDR leaving the network, a flowgraph that runs but decodes nothing)
+        \item exact Windows scheduling
+      \end{itemize}
+      Hence the real-time tests against \code{radio\_emulator.py} and the logs from every run.
+    \end{column}
+  \end{columns}
+  \back{bk-index}
+  \note[item]{The simulator uses the same \code{sdr\_link.py} as the radios; only the air interface and the flowgraph are replaced.}
+\end{frame}

@@ -1,0 +1,275 @@
+% ===========================================================================
+\section[Results]{Results and conclusion}\label{sec:results}
+% ===========================================================================
+
+\begin{frame}{Test method}
+  \small
+  \begin{columns}[T]
+    \begin{column}{.31\textwidth}
+      \textbf{Before (no radios)}
+      \begin{itemize}
+        \item \code{netsim.py}: the whole network in software (loss, timing, failures, mode switches); every change must pass all suites
+        \item \code{rt\_*.py}: the real applications in real time against \code{radio\_emulator.py}
+      \end{itemize}
+    \end{column}
+    \begin{column}{.31\textwidth}
+      \textbf{During}
+      \begin{itemize}
+        \item \code{run\_station.py} logs protocol, flowgraph output, pings, CPU
+        \item \code{dashboard.py}: live mode, links, transfers
+        \item \code{preflight.py}: checks a PC before a run
+      \end{itemize}
+    \end{column}
+    \begin{column}{.31\textwidth}
+      \textbf{After}
+      \begin{itemize}
+        \item one zip per station and run
+        \item \code{triage.py}: reads the logs of all PCs together, aligns the clocks from the polls, lists findings
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \bigskip
+  \begin{block}{Principle}
+    Every fault observed on a test day must be explainable afterwards from the logs alone.
+    The corrections presented here were found this way; where the simulator can model a fault, it was reproduced there first.
+  \end{block}
+  \backup{bk-sim}
+  \note[item]{v39 before delivery: all netsim suites (including big, rate, mode, failover, autohub, pilot), the rt\_* tests and the launcher and dashboard self-tests passed.}
+  \note[item]{Not modelled by the simulator: 2.4\,GHz interference, faults of the radios themselves, exact Windows scheduling; hence the logs from every run.}
+\end{frame}
+
+\begin{frame}[label=t-nov20]{Measurements of 20 November (v37; hub E, nodes A, B, C)}
+  \footnotesize
+  \begin{tabular}{@{}lL{100mm}@{}}
+    \toprule
+    Measure & Result \\
+    \midrule
+    largest transfer & 11.6\,MB video to all three nodes at 768k QPSK: 458\,s, 81\,\% of the ideal; SHA-256 correct at A, B, C \\
+    hub downlink, clean parts & 29.4--29.9\,kB/s of the 31.3\,kB/s ceiling (47-byte payload then): 94--96\,\% \\
+    file broadcast, 768k BPSK & 1.49\,MB in 97.8\,s: 15.3 of 15.7\,kB/s (97\,\%) \\
+    user transfers (14:45 run) & 28 started, none failed \\
+    polls answered at the hub & A 84\,\% (clipping at 0\,dBFS), B 93\,\%, C 93\,\% \\
+    mode switch & flowgraph restart $\approx4$\,s; trials passed after 16\,s and 47\,s \\
+    joining & B 16\,s; A 44\,s (mode search); C 66\,s (not listed in \opt{nodes}) \\
+    uploads & 37\,\% of the mode's rate at 768k QPSK (one uploader, two idle nodes) \\
+    \bottomrule
+  \end{tabular}
+
+  \src{Sources: hub \code{protocol.log} and \code{summary.txt} of the 14:45 run (TX-END, RATE-*, POLL lines); triage report (join times).}
+  \say{On 20 November, with three nodes, an 11.6\,MB video reached all three at 768k QPSK with correct checksums, and none of the 28 transfers failed.}
+  \note[item]{``Ideal'': the payload ceiling of the mode at that time (47-byte payload, one chunk per frame); see backup ``Throughput at 768\,kS/s''.}
+  \note[item]{Upload efficiency is limited by the fixed cost per turn (backup: polling efficiency).}
+  \note[item]{Software version on 20 Nov: v37; the resend correction (build 3dd049) was made that evening.}
+\end{frame}
+
+\begin{frame}{Case study: 11.6\,MB video at 768k QPSK (20 Nov, 15:02)}
+  \begin{columns}[T]
+    \begin{column}{.58\textwidth}
+      \footnotesize
+      \begin{tabular}{@{}lrrrrl@{}}
+        \toprule
+        Part & Chunks & Frames & Time & kB/s & Note \\
+        \midrule
+        1/4 & 65\,499 & +1\,\%  & 104.8\,s & 29.4 & clean \\
+        2/4 & 65\,499 & +1\,\%  & 102.8\,s & 29.9 & A absent 3\,s \\
+        3/4 & 65\,499 & +13\,\% & 112.0\,s & 27.5 & C absent twice \\
+        4/4 & 50\,109 & +80\,\% & 137.0\,s & 17.2 & stale reports \\
+        \bottomrule
+      \end{tabular}
+
+      \medskip
+      Whole file: 11\,589\,966\,B in 458\,s (25.3\,kB/s); the ceiling of that day corresponds to 370\,s.
+    \end{column}
+    \begin{column}{.38\textwidth}
+      \textbf{Part 4.} Round 2 started on C's report while B had not yet reported; B was counted as missing all 50\,109 chunks,
+      and $\approx$40\,000 chunks that the nodes already held were resent.
+
+      \medskip
+      Identified in this log and corrected the same evening (build 3dd049).
+      Simulated three-node broadcast at 768k: 18--72\,\% extra frames before, 11--51\,\% after.
+    \end{column}
+  \end{columns}
+  \note[item]{``Frames'': frames sent beyond one per chunk.}
+  \note[item]{81\,\% of the ideal: 370\,s at the ceiling of that day against 458\,s measured.}
+  \note[item]{The SHA-256 of the whole file was correct at all three nodes.}
+\end{frame}
+
+\begin{frame}{Observations of 27 November (v38)}
+  \scriptsize
+  \renewcommand{\arraystretch}{1.1}
+  \begin{tabular}{@{}lL{68mm}L{49mm}@{}}
+    \toprule
+    Time & Observation & Consequence \\
+    \midrule
+    \multicolumn{3}{@{}l}{\emph{Until 13:30: 3.4/1.8\,GHz pair}} \\
+    12:04 & before the v38 correction: two successors took over at once & corrected (successor waits at the lowest mode) \\
+    12:38--12:46 & climbed to 768k QPSK; files node to node in both directions: 2.2\,MB A$\to$B and 1.6\,MB B$\to$A, both at 21\,kB/s & four chunks per packet work on the radios \\
+    12:56 & hub SDR off the network for 105\,s after a failed 768k trial; the restarted flowgraph decoded nothing & SDR-return restart and decode watchdog added \\
+    13:25 & failover: hub E stopped, B took over (term 8), A joined it 35\,s after the last hub frame & succession and endorsement work on the radios \\
+    \multicolumn{3}{@{}l}{\emph{From 13:36: 2.4\,GHz (hub transmits 2424.5\,MHz, receives 2449.5\,MHz)}} \\
+    13:38--13:41 & Automatic climbed from 48k BPSK to 384k QPSK in 3\,min; every trial passed (A, B; SNR 21--26\,dB) & default policy works as designed \\
+    13:41 & trial of 768k QPSK: no node answered after 6\,s; back to 384k & the trial protects the network \\
+    13:42--13:43 & afterwards the hub decoded nothing at any mode & the new watchdog restarted it; nodes back in 8\,s \\
+    13:43--13:49 & 768k QPSK set by hand: 2.2\,MB A$\to$B delivered (24\,kB/s); then the hub decoded no uplink for 68\,s and for 97\,s, while the nodes still received the hub at 23\,dB & \alert{open issue} at 768k on the hub; removed from the automatic ladder in v39 \\
+    \bottomrule
+  \end{tabular}
+  \src{Sources: hub logs \code{hub\_20261127\_*}, node diagnostic zips of the same runs.}
+  \note[item]{v39 additionally contains the fixes from these logs: probe pause in trials, quick re-probe only for known nodes, a second reading before a much weaker reading raises the gain.}
+  \note[item]{The 768k stall is at the hub's receiver: the nodes kept receiving the hub, but the hub's decoded uplink stopped (its HEALTH lines show no received bytes). Cause not yet identified (needs instrumented runs).}
+  \note[item]{12:56: the SDR did not answer on the network for 105\,s; since v38 the launcher restarts the flowgraph once the SDR is back.}
+\end{frame}
+
+\begin{frame}[label=t-dec1]{Observations of 1 December (v39, the build presented; 3.4/1.8\,GHz pair)}
+  \scriptsize
+  \renewcommand{\arraystretch}{1.1}
+  \begin{tabular}{@{}lL{74mm}L{43mm}@{}}
+    \toprule
+    Time & Observation & Consequence \\
+    \midrule
+    13:04--14:09 & 43 messages sent or relayed by the hub (33 texts, 8 pictures, 2 files) among E, A, B and C, both ways between nodes: all delivered & ACK-based delivery and relaying on the final build \\
+    13:47--13:51 & Automatic climbed from 48k BPSK to 384k QPSK with A, B and C; every trial passed (SNR 17--28\,dB) & three nodes at 384k QPSK \\
+    13:50--13:55 & at 384k QPSK: 2.25\,MB A$\to$E in 151\,s, 14.9\,kB/s = 70\,\% of the mode's rate; 114\,kB E$\to$B at 19.7\,kB/s (93\,\%); a 51\,kB picture B$\to$A in 5\,s & upload efficiency as modelled (backup: polling efficiency) \\
+    13:41, 13:58 & two trials failed (96k: A missed 3 polls in a row; 384k QPSK: C alone); the network went back one rung & the trial protects the network \\
+    13:27, 14:18 & 384k QPSK chosen by hand straight from 48k: no node heard within 25\,s; the hub went back to 48k by itself & leave the rate on Automatic \\
+    13:39--13:59 & node A arrived about 18--20\,dB below B and C (median levels); under one common gain it sat near $-28$\,dBFS & place the nodes within about 10\,dB of each other at the hub \\
+    \bottomrule
+  \end{tabular}
+  \src{Sources: hub logs \code{hub\_20261201\_*} (build cefc45), node C's diagnostic zips.}
+  \say{On 1 December the final build ran on the radios: Automatic reached 384k QPSK with three nodes, an upload ran at 70\,\% of the mode's rate, and every message the hub sent or relayed was delivered.}
+  \note[item]{The hub also logged six timed-out \emph{control} sessions (key and receipt traffic for a node that was offline at the time); no user message failed.}
+  \note[item]{Weak node A: the flowgraph's AGC can raise the amplitude at most 2$\times$, so a node far below the common gain is decoded poorly. Per-node gain applies only above a 20\,dB spread.}
+  \note[item]{14:19--14:21 (hub on another PC): 192k QPSK set by hand; pictures A$\to$B and hub broadcasts to A and B delivered.}
+\end{frame}
+
+\begin{frame}[label=t-fixes]{Problems found on the radios, and what we changed}
+  \scriptsize
+  \renewcommand{\arraystretch}{1.12}
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}lL{41mm}L{40mm}L{43mm}@{}}
+    \toprule
+    When & Observed & Cause & Change \\
+    \midrule
+    13 Oct & the receive chain froze until restarted (hub 43\,s, node A 40\,s) & one damaged length field: GNU Radio's packet detector waited for 262\,656 bits & our fixed-length packet sync, tested the same day \\
+    Oct & QPSK decoded nothing (v28--v31) & M\&M timing needs the carrier phase, but ran before the Costas loop & a Costas loop of order 4 before the symbol sync (v32) \\
+    20 Nov & node A clipped the hub: 84\,\% of polls answered, 7--28\,\% of frames lost & one fixed gain for unequal paths & automatic gain on by default; rate rules judge goodput (v38) \\
+    20 Nov & a broadcast part resent about 40\,000 chunks the nodes already held & a status not yet received counted as ``all missing'' & only received reports count (build 3dd049, same evening) \\
+    27 Nov & the hub's SDR left the network five times & the SDR stopped answering on the network & failover on the radios: B took over, A followed in 35\,s \\
+    27 Nov & at 768k QPSK the hub decoded no uplink for up to 97\,s & not identified & 768k removed from the automatic ladder (v39); \alert{open} \\
+    \bottomrule
+  \end{tabular}
+  \src{Method: find the fault in the logs, reproduce it in the simulator where it can be modelled, fix, run every test suite, confirm on the next test day.}
+  \say{Every problem we met on the radios was traced in the logs and fixed before the next test day; one, the 768k receive stall, is still open.}
+  \note[item]{Details: packet sync (Physical layer), QPSK receiver (Physical layer and backup: timing detector), automatic gain and failover (Fault tolerance), the resend correction (Results: case study).}
+\end{frame}
+
+\begin{frame}[label=t-limits]{Reflection: limitations and further work}
+  \scriptsize
+  \renewcommand{\arraystretch}{1.1}
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}L{34mm}L{50mm}L{51mm}@{}}
+    \toprule
+    Item & Benefit & Status / requirement \\
+    \midrule
+    768k receive stall at the hub & reliable use of the fastest mode & observed under load only; requires instrumented runs on the radios \\
+    RX matched filter & about 6\,dB more margin at every mode & two hardware attempts with one failed (8, 15 Oct); needs radio time \\
+    gain range for weak nodes & a node far below the common gain decoded reliably & AGC limited to 2$\times$; per-node gain from a smaller spread \\
+    FEC or hybrid ARQ for live streams & bounded delay for live audio or video, which cannot wait for a retransmission & not required for messages and files (Sec.~\ref{sec:arq}): ARQ repairs them without cost to intact frames \\
+    MAC timing in C++ blocks & bursts timed to $\mu$s (\code{tx\_time}); shorter lead-ins and guard times & substantial change to a tested flowgraph \\
+    packets sized per burst & POLL, END and status no longer fill a 216-byte packet & requires variable-length packets in the flowgraph \\
+    OFDM physical layer & robustness to multipath at wider bandwidths, higher spectral efficiency & a new receiver chain; QPSK was the smaller step \\
+    faster uploads & longer turns, per-class turn rules & longer turns delay chat \\
+    authenticated stations & no impersonated hub, no key substitution, group key & pre-installed keys or certificates \\
+    \bottomrule
+  \end{tabular}
+  \say{What we would do next: find the 768k receive stall, add a matched filter for about 6\,dB more margin, give weak nodes more gain range, and add FEC only if live streams are added.}
+  \note[item]{The FEC row is an extension for a new traffic type (live streams), not a gap in the present design.}
+  \note[item]{Raising MAX\_GRANT (1000 frames) would lengthen upload turns at the fast modes and raise upload efficiency.}
+\end{frame}
+
+\begin{frame}[label=t-summary]{Summary}
+  \begin{itemize}
+    \item \textbf{The brief is met}: BPSK and QPSK, packets with 4-bit addresses and CRC-32, ACK-based ARQ, two-way links;
+          text, pictures, sound clips and files in a chat application. Bonus: encryption, priority classes, dashboard.
+    \item A star on two frequencies with polling, because the host is 30--50\,ms from the antenna: a collision-free uplink and a full-duplex hub.
+    \item One mode for all stations, chosen by the hub on statistical evidence; every step up is a trial.
+    \item Encryption end to end between nodes; failover, automatic gain and supervision keep the network running without an operator.
+    \item Measured: an 11.6\,MB video to three nodes at 81\,\% of the ideal (20 Nov); the final build at 384k QPSK with three nodes, an upload at 70\,\% of the mode's rate (1 Dec).
+  \end{itemize}
+  \say{In short: every requirement of the brief and all three bonus items, built as a network of five radios and measured on them.}
+  \note[item]{Scale: designed for 14 nodes plus the hub; five stations configured today, one per SDR.}
+  \note[item]{Demonstration configuration: v39, hub E with nodes A--C, launcher defaults (automatic rate up to 384k QPSK, failover on); the same band on every PC.}
+\end{frame}
+
+\begin{frame}[label=t-apps]{Where a system like this could be used}
+  \renewcommand{\arraystretch}{1.35}
+  \begin{tabular}{@{}L{48mm}L{86mm}@{}}
+    \toprule
+    Application & Why it fits \\
+    \midrule
+    disaster relief and emergency teams & needs no mobile network; text, photos and voice clips; a backup station takes over if the hub is lost \\
+    remote sites without coverage: mines, plantations, rural clinics & reliable file and message delivery over a few radios and PCs; urgent messages first \\
+    field sensors and cameras: farms, wildlife, environment & polling avoids collisions with many nodes; each link runs at the best rate it supports \\
+    site security and event teams & encrypted end to end; one hub coordinates every handset \\
+    \bottomrule
+  \end{tabular}
+  \say{Anywhere a group needs reliable, private messaging and files without mobile infrastructure: emergency response, remote sites, sensor networks and security teams.}
+\end{frame}
+
+\begin{frame}[label=t-team]{Team and contributions}
+  \renewcommand{\arraystretch}{1.4}
+  \begin{tabular}{@{}L{78mm}L{50mm}@{}}
+    \toprule
+    Initial area & Members \\
+    \midrule
+    Physical layer: transmitter and receiver (GNU Radio) & Thisura, Chenul \\
+    Protocols: framing, medium access, ARQ, rate control & Malka \\
+    Application and security: chat window, encryption & Vinuth \\
+    \bottomrule
+  \end{tabular}
+
+  \bigskip
+  After the initial setup, every member took part in testing on the radios, debugging and optimising all areas.
+  \say{Each of us started with one layer; after the first working version, all four of us tested, debugged and improved every part together.}
+\end{frame}
+
+\begin{frame}[label=t-demo]{Live demonstration}
+  \small
+  \renewcommand{\arraystretch}{1.12}
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}rL{95mm}L{37mm}@{}}
+    \toprule
+    & What we do & Shows \\
+    \midrule
+    1 & start the hub, then the nodes; each joins and exchanges keys (\textsf{[Security]} lines) & addressing, encryption \\
+    2 & chat A$\leftrightarrow$B and E$\leftrightarrow$C, one urgent message, one broadcast; watch \checkmark{} and \checkmark\checkmark & two-way links, ACK, priority \\
+    3 & a message from A to B does not appear at C & unique addressing \\
+    4 & leave the rate on Automatic: it climbs to 384k QPSK in a few minutes; dashboard: mode, polls, SNR & modulation, dashboard \\
+    5 & a picture from node to node, then a sound clip (.wav) & images, audio clips \\
+    6 & a file of 1--3\,MB while chatting: the chat is not held up & packetization, priority \\
+    7 & close node B and start it again: it rejoins by itself & robustness \\
+    8 & optional: close the hub; B takes over within about 1.5\,min & failover \\
+    \bottomrule
+  \end{tabular}
+
+  \medskip
+  {\footnotesize\textbf{If something goes wrong:} keep Automatic; move or turn a weak node; a station that fails does not stop the others, and failover covers the hub.\par}
+  \say{We will now show it live: start-up and key exchange, chat both ways with receipts, addressing, the automatic climb, a picture, a sound clip and a file, and recovery when a station restarts.}
+  \note[item]{Runbook: \code{EVALUATION\_RUNBOOK.md} in the v39 folder (start order, what to show, problems and fixes).}
+  \note[item]{Do not choose 384k or 768k by hand from 48k: on 1 Dec the jump found no node twice. Automatic climbs one rung at a time.}
+  \note[item]{Sound clip: use a short .wav; every received clip is saved as .wav and played; the ``saved'' link opens it if no sound plays.}
+\end{frame}
+
+\begin{frame}[plain,label=t-end]
+  \centering
+  \vspace*{14mm}
+  {\Huge\color{navy}\textbf{Thank you}}\\[5mm]
+  {\Large Questions?}\\[12mm]
+  {\small Team Ether \textperiodcentered{} EN2130 Communication Design Project}\\[2mm]
+  \ifdefined\TALKONLY
+    {\footnotesize\color{mid}Technical details and measurements: the full deck and its backup slides.}
+  \else
+    {\footnotesize\color{mid}Technical details and measurements: \hyperlink{bk-index}{backup slides}.}
+  \fi
+  \say{Thank you; we are happy to take questions.}
+\end{frame}
+

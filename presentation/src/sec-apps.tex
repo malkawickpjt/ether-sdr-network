@@ -1,0 +1,98 @@
+% ===========================================================================
+\section[Files]{Messages and file transfer}\label{sec:apps}
+% ===========================================================================
+
+\begin{frame}[label=t-types]{Message types}
+  \footnotesize
+  \begin{tabular}{@{}llll@{}}
+    \toprule
+    Type & Header & Class & Prepared as \\
+    \midrule
+    text & \code{TXT:} / \code{TXT!} & text / urgent & UTF-8; ``!'' marks it urgent end to end \\
+    picture & \code{IMG:} & image & scaled to $\le640$\,px, JPEG quality 75, shown in the chat \\
+    sound & \code{AUD:} & audio & unchanged (wav, mp3, ogg, m4a), played on arrival \\
+    file & \code{FIL:} & file & name, size, SHA-256, content; LZMA if it helps \\
+    control & \code{REQ:} \code{PUB:} \code{AES:}\ldots & control & keys, pings, receipts, names; not shown \\
+    \bottomrule
+  \end{tabular}
+
+  \bigskip
+  \normalsize
+  \begin{columns}[T]
+    \begin{column}{.31\textwidth}
+      \textbf{Maximum message size}\\ $65\,520\times48=3\,144\,960$\,B on air, encryption included.
+    \end{column}
+    \begin{column}{.31\textwidth}
+      \textbf{Encryption}\\ to one station: \code{ENC:} + Fernet token (up to 77\,B overhead). Broadcasts are not encrypted.
+    \end{column}
+    \begin{column}{.31\textwidth}
+      \textbf{Image scaling}\\ a 4\,MB photograph needs $\approx17$\,min at 192k BPSK; the 640-px JPEG a few seconds.
+    \end{column}
+  \end{columns}
+  \say{Four kinds of user message: text, pictures scaled to 640 pixels, sound clips as they are, and files with a SHA-256 check; the header picks the traffic class.}
+  \note[item]{The header string selects the class (scheduling) and the handling at the receiver.}
+  \note[item]{Demonstration: send a short .wav clip; the receiver saves every clip with the .wav extension and plays it with Qt's media player (the ``saved'' link opens the file).}
+  \note[item]{4\,MB at 32\,kbit/s of payload: $4\times10^6\times8/32\,000=1\,000$\,s.}
+  \note[item]{Video files are sent as files (\code{FIL:}); there is no live streaming (further work).}
+\end{frame}
+
+\begin{frame}{File packaging and integrity check}
+  \begin{columns}[T]
+    \begin{column}{.48\textwidth}
+      \textbf{Sender}
+      \begin{enumerate}
+        \item SHA-256 of the original
+        \item compress a sample with fast LZMA; if $<85\,\%$, compress the whole file and keep the result if $<90\,\%$
+        \item header: format, flags, name, size, SHA-256
+        \item to one station: encrypt with the pair key
+        \item 48-byte chunks, one session, class \emph{file}
+      \end{enumerate}
+    \end{column}
+    \begin{column}{.48\textwidth}
+      \textbf{Receiver}
+      \begin{enumerate}\setcounter{enumi}{5}
+        \item all chunks (ARQ), then decrypt
+        \item decompress, at most 32\,MB (decompression-bomb limit)
+        \item size and SHA-256 compared with the header; on mismatch saved as \code{.CORRUPT} and reported
+        \item saved by a worker thread; link in the chat
+      \end{enumerate}
+    \end{column}
+  \end{columns}
+  \bigskip
+  \begin{block}{CRC-32 and SHA-256}
+    The CRC protects each frame on the air; the SHA-256 verifies the complete file after reassembly, decryption and decompression.
+    Video, zip and JPEG files do not compress, hence the sample test before LZMA is applied to the whole file.
+  \end{block}
+  \note[item]{The SHA-256 also detects an error in our own software path (reassembly, decryption, decompression), not only on the air.}
+  \note[item]{The 85\,\% / 90\,\% thresholds avoid spending CPU time on incompressible content.}
+\end{frame}
+
+\begin{frame}{Multi-part files and recovery of missed parts}
+  \begin{columns}[T]
+    \begin{column}{.48\textwidth}
+      \textbf{Parts} (chat window, v37)
+      \begin{itemize}
+        \item parts of 3\,143\,848\,B, at most 200\,MB in total; id = first 12 hex digits of the file's SHA-256
+        \item next part 0.5\,s after the previous one has left this station
+        \item a failure stops the transfer; sending the same file again resumes at that part
+        \item the receiver checks each part, joins them in order and checks the id against the hash of the whole file
+        \item one large file at a time: concurrent transfers would delay both
+      \end{itemize}
+    \end{column}
+    \begin{column}{.48\textwidth}
+      \textbf{Missed broadcast parts} (v38)
+      \begin{itemize}
+        \item the hub's receipt names the nodes each part reached
+        \item a node seen in any part but missing part $k$ receives part $k$ alone, after the last part
+        \item final line: every node has all $n$ parts, or which node lacks which part
+        \item a part already joined is ignored by the receiver
+      \end{itemize}
+      \medskip
+      {\footnotesize 20 Nov 15:57: A held 65\,494 of 65\,499 chunks of part 2 while its reports were lost for 50\,s;
+      v37 reported ``2 of 3'' and did not resend.}
+    \end{column}
+  \end{columns}
+  \src{Built on the existing file message: the tested ARQ path is unchanged, and a failure costs one part rather than the whole file.}
+  \note[item]{Part size: the maximum send payload minus 1\,024\,B of headroom for the file header (name, size, hash).}
+  \note[item]{The 11.6\,MB video of 20 Nov was sent as four parts (Results).}
+\end{frame}

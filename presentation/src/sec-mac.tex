@@ -1,0 +1,174 @@
+% ===========================================================================
+\section[MAC]{Medium access control}\label{sec:mac}
+% ===========================================================================
+
+\begin{frame}[label=t-csma]{Carrier sensing with host-based processing}
+  \begin{columns}[T]
+    \begin{column}{.45\textwidth}
+      \centering{\LARGE\color{navy}30--50\,ms}\\[1mm]
+      \footnotesize\raggedright latency between antenna and Python: OS scheduling, Ethernet/IIO, GNU Radio buffers, ZeroMQ.
+    \end{column}
+    \begin{column}{.45\textwidth}
+      \centering{\LARGE\color{navy}4.5\,ms}\\[1mm]
+      \footnotesize\raggedright one packet at 768k QPSK: a sensed channel state is up to 11 packets old.
+    \end{column}
+  \end{columns}
+  \bigskip
+  \begin{block}{Access method: polling}
+    The hub, which hears and is heard by every node, decides who transmits.
+    A node transmits only in reply to a POLL and at most the number of frames granted.
+    The uplink is collision-free: TDMA with slots sized on demand.
+  \end{block}
+  \medskip
+  \begin{columns}[T]
+    \begin{column}{.48\textwidth}
+      \footnotesize\textbf{Cost.} Each turn costs a poll and 0.4--0.5\,s of fixed latency (measured); idle nodes are polled as well.
+    \end{column}
+    \begin{column}{.48\textwidth}
+      \footnotesize\textbf{Alternative not implemented.} Sensing and timed transmission inside C++ blocks (\code{tx\_sob}, \code{tx\_eob}, \code{tx\_time} tags).
+    \end{column}
+  \end{columns}
+  \say{Between the antenna and Python there are 30--50\,ms, more than ten packets at our fastest mode, so carrier sensing in the host would act on old information, and the hub polls the nodes instead. The uplink is collision-free.}
+  \note[item]{Polling is demand-assigned TDMA: collision-free by construction, because the next poll is sent only after END or a deadline.}
+  \note[item]{\emph{Why not fixed TDMA slots?} Traffic is bursty and uneven; fixed slots waste idle time and require ms clock synchronisation between PCs. Polling sizes each slot from the END report.}
+  \note[item]{\emph{ALOHA?} Maximum throughput 18\,\% (pure) or 37\,\% (slotted) under contention; unsuitable for bulk transfers.}
+  \note[item]{Polling also enables per-node receive gain, because the hub knows who transmits next.}
+\end{frame}
+
+\begin{frame}[label=t-cycle]{One poll cycle}
+  \centering
+  \begin{tikzpicture}[x=1mm,y=1mm]
+    \node[font=\scriptsize,anchor=east] at (-2,14) {hub$\to$nodes ($f_1$)};
+    \node[font=\scriptsize,anchor=east] at (-2,2) {nodes$\to$hub ($f_2$)};
+    \draw[mid] (0,10)--(120,10); \draw[mid] (0,-2)--(120,-2);
+    \draw[navy,fill=navy!80] (0,10) rectangle ++(8,8); \node[font=\tiny,white] at (4,14) {POLL A};
+    \draw[navy!70,fill=lightnavy] (8,10) rectangle ++(62,8); \node[font=\tiny] at (39,14) {downlink data, forwarded chunks and beacons continue};
+    \draw[navy,fill=navy!80] (72,10) rectangle ++(8,8); \node[font=\tiny,white] at (76,14) {POLL B};
+    \draw[navy!70,fill=lightnavy] (80,10) rectangle ++(40,8);
+    \draw[accent,fill=accent!10] (14,-2) rectangle ++(6,8); \node[font=\tiny] at (17,2) {lead};
+    \draw[accent,fill=white] (20,-2) rectangle ++(36,8); \node[font=\tiny] at (38,2) {A's data, up to the grant};
+    \draw[accent,fill=accent!25] (56,-2) rectangle ++(7,8); \node[font=\tiny] at (59.5,2) {END};
+    \draw[accent,fill=accent!10] (63,-2) rectangle ++(6,8); \node[font=\tiny] at (66,2) {trail};
+    \draw[accent,fill=accent!10] (86,-2) rectangle ++(34,8); \node[font=\tiny] at (103,2) {B's reply};
+    \draw[decorate,decoration={brace,amplitude=2mm,mirror},thick,mid] (8,-4)--(14,-4) node[midway,below=2.5mm,font=\tiny]{0.1--0.2\,s};
+    \draw[decorate,decoration={brace,amplitude=2mm,mirror},thick,mid] (63,-4)--(72,-4) node[midway,below=2.5mm,font=\tiny,align=center]{END received,\\or deadline};
+  \end{tikzpicture}
+
+  \bigskip
+  \footnotesize
+  Deadline if no END arrives:
+  \[
+    T_{\text{wait}}=t_{\text{rx}}+t_{\text{react}}+t_{\text{tx-start}}+(n_{\text{lead}}+G+n_{\text{END}}+1)\,T_{\text{pkt}}+t_{\text{rx}}+0.1\,\text{s}
+  \]
+  The next node is polled only after END or the deadline, so two nodes never transmit at the same time.
+  POLL is sent twice; a node answers each sequence number at most once.
+  \say{The hub polls one node with a grant; the node sends at most that many frames and an END. Only after the END, or a deadline, is the next node polled, so two nodes never transmit at the same time.}
+  \note[item]{The deadline uses worst-case values (\code{\_window} in \code{sdr\_link.py}): $t_{\text{rx}}=0.06$\,s plus the RX buffer (32\,768 samples, 43\,ms at 768\,kS/s); $t_{\text{react}}=0.15$\,s, because a node does not answer a poll older than that; $t_{\text{tx-start}}=0.10$\,s plus the TX buffer (43\,ms); $n_{\text{END}}=2$; 0.1\,s guard; at QPSK, 4 packets more for packing.}
+  \note[item]{The pacer's typical push-to-antenna delay is about 30\,ms; the deadline allows for the worst case.}
+  \note[item]{The downlink is independent of the uplink turn: chunks for other nodes and beacons continue during A's reply (full duplex at the hub).}
+  \note[item]{\emph{END lost?} The deadline expires and the next node is polled; frames that did arrive are still acknowledged.}
+\end{frame}
+
+\begin{frame}{Contents of POLL and END}
+  \footnotesize
+  \begin{tabular}{@{}lL{50mm}lL{58mm}@{}}
+    \toprule
+    \multicolumn{2}{@{}l}{\textbf{POLL} (hub $\to$ node)} & \multicolumn{2}{l@{}}{\textbf{END} (node $\to$ hub)} \\
+    \midrule
+    0--4 & protocol version, epoch, sequence number & 0--4 & protocol version, epoch, sequence answered \\
+    5--6 & grant $G$ (frames) & 5--6 & frames still queued \\
+    7--39 & up to 8 sessions that must report status & 7--40 & urgent frames; up to 8 sessions requesting status (38--40: downlink SNR with \opt{pilot}) \\
+    40--43 & mode: current, target, phase, countdown; byte 40 bit 7: set by hand & 41--43 & best class, best bulk class, flags (urgent, mode confirmed, downlink loss) \\
+    44 & lead-in the node must use & 44 & frames sent before this END (mod 256) \\
+    45--46 & software build id & 45--46 & software build id \\
+    \bottomrule
+  \end{tabular}
+
+  \bigskip
+  \begin{itemize}
+    \item END reports each node's queue, so the next grant matches the traffic waiting there.
+    \item Frames sent (END byte 44) compared with frames received gives the uplink loss directly.
+    \item A changed epoch indicates a station restart; a new key exchange follows.
+  \end{itemize}
+  \src{MAC frames have total = \code{FFFE}; both are always sent twice.}
+  \note[item]{The downlink SNR report (bytes 38--40) is present only when at most 7 sessions are listed.}
+  \note[item]{The build id lets the hub warn when a PC runs a different software version.}
+  \note[item]{Mode fields: the rate controller announces, counts down and switches through POLL bytes 40--43; nodes confirm the target in END byte 43.}
+\end{frame}
+
+\begin{frame}{Poll scheduling at the hub}
+  \begin{columns}[T]
+    \begin{column}{.56\textwidth}
+      \begin{algorithm}[H]
+        \scriptsize
+        \caption{Hub scheduler, run whenever the uplink is free (first rule that applies)}
+        \lIf{an absent node is overdue for a probe}{probe it, $G=0$}
+        \lElseIf{a message marked urgent waits}{poll that node, $G$ just sufficient}
+        \lElseIf{others busy and an idle node unpolled for 4\,s}{routine poll}
+        \lElseIf{chat, ACK, keys or status waiting}{by class, then oldest turn}
+        \lElseIf{long transfers waiting}{oldest turn first; 4\,s if alone, else $\le2.5$\,s}
+        \lElseIf{an absent node due for a probe}{probe it}
+        \lElseIf{a node unpolled for 1\,s}{routine poll}
+        \lElse{wait; a beacon is sent at least every second}
+      \end{algorithm}
+    \end{column}
+    \begin{column}{.40\textwidth}
+      \footnotesize
+      \textbf{Rationale}
+      \begin{itemize}
+        \item discovery of absent nodes continues under load
+        \item urgent traffic takes precedence over fairness
+        \item idle nodes are polled at least every 4\,s
+        \item routine polls use at most $\frac14$ of the uplink time
+        \item among long transfers, a higher class (audio $>$ image $>$ file) gains 2\,s per class
+      \end{itemize}
+      \medskip
+      \textbf{Grant limit.} MAX\_GRANT $=1000$ frames, also enforced by the nodes.
+    \end{column}
+  \end{columns}
+  \note[item]{Probe: a POLL with $G=0$ to a node currently marked absent.}
+  \note[item]{Fairness among long transfers: the oldest turn goes first; a turn lasts up to 4\,s when alone, at most 2.5\,s when shared.}
+  \note[item]{Upload efficiency with this scheduler: backup slide on polling efficiency (70\,\% of the mode's rate measured on 1 Dec at 384k QPSK; 37\,\% on 20 Nov with a clipping node).}
+\end{frame}
+
+\begin{frame}{Per-node adaptation after each slot}
+  \begin{columns}[T]
+    \begin{column}{.52\textwidth}
+      \begin{algorithm}[H]
+        \scriptsize
+        \caption{\code{HubEngine.\_end\_slot}}
+        \eIf{reply received}{
+          misses $\leftarrow0$; after 15 in a row: lead-in $-1$\;
+        }{
+          \If{no mode switch in the last 15\,s}{
+            \lIf{heard in the last 120\,s}{lead-in $+2$ ($\le10$)}
+            misses $\leftarrow$ misses$+1$\;
+            \lIf{misses $=3$}{node offline; probe from now on}
+          }
+        }
+      \end{algorithm}
+      {\footnotesize A missed reply is more often a receiver that locked too late than a node that has left; the lead-in is lengthened first.}
+    \end{column}
+    \begin{column}{.44\textwidth}
+      \textbf{Probing an absent node} (POLL with $G=0$, lead-in 6)
+
+      \medskip
+      \footnotesize
+      \begin{tabular}{@{}lll@{}}
+        \toprule
+        Node & normal & while busy \\
+        \midrule
+        dropped in the last 60\,s & 2\,s & 4\,s \\
+        listed in \opt{nodes} & 3\,s & 10\,s \\
+        not listed & 30\,s & 120\,s \\
+        \bottomrule
+      \end{tabular}
+
+      \medskip
+      20 Nov: node C, not listed in \opt{nodes}, joined after 66\,s; B after 16\,s.
+    \end{column}
+  \end{columns}
+  \note[item]{No adaptation within 15\,s of a mode switch: all receivers are re-locking.}
+  \note[item]{Three consecutive misses mark a node offline; isolated misses are common at mode switches and in fades.}
+  \note[item]{v39: a quick re-probe on measured energy only for nodes heard before or listed in \opt{nodes} (v38 probed the absent C and D every 3--5\,s on 27 Nov).}
+\end{frame}

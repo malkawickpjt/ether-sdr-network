@@ -1,0 +1,179 @@
+% ===========================================================================
+\section[Rate]{Rate adaptation}\label{sec:rate}
+% ===========================================================================
+
+\begin{frame}[label=t-ladder]{Rate ladder: one mode for the whole network}
+  \centering
+  \begin{tikzpicture}[x=24mm,y=1mm]
+    \foreach \i/\m/\r/\c in {0/48k BPSK/8/lightnavy,1/96k BPSK/16/lightnavy,2/192k BPSK/32/lightnavy,
+                             3/192k QPSK/85/accent!12,4/384k QPSK/171/accent!12}{
+      \node[draw=navy!70,fill=\c,minimum width=21mm,minimum height=9mm,font=\scriptsize,align=center] (m\i) at (\i,0) {\m\\\r\,kbit/s};
+    }
+    \node[draw=mid,dashed,fill=white,minimum width=21mm,minimum height=9mm,font=\scriptsize,align=center,text=mid] (m5) at (5,0) {768k QPSK\\341\,kbit/s};
+    \node[font=\tiny,text=mid,below=0.5mm of m5] {by hand only};
+    \foreach \i [evaluate=\i as \j using int(\i+1)] in {0,...,3} \draw[arr] (m\i.north) to[bend left=40] node[above,font=\tiny]{up 1} (m\j.north);
+    \draw[arr,accent] (m4.south) to[bend left=14] node[below,font=\tiny]{node lost: to the lowest mode} (m0.south);
+  \end{tikzpicture}
+
+  \bigskip
+  \begin{columns}[T]
+    \begin{column}{.31\textwidth}
+      \small\textbf{Step up: one rung.} Each rung at least doubles the rate and requires $\approx3$\,dB more SNR. Every step up is followed by a trial.
+    \end{column}
+    \begin{column}{.31\textwidth}
+      \small\textbf{Step down.} Two consecutive failed checks (one check per 5\,s): one rung. A lost node: to 48k, where a searching node looks first.
+    \end{column}
+    \begin{column}{.31\textwidth}
+      \small\textbf{Blocking.} A mode the network left is blocked for 1--3\,min, depending on the cause, doubling on every repeat up to 15\,min. Two failed trials in a row: not tried until ``Automatic''.
+    \end{column}
+  \end{columns}
+  \src{All stations use the same mode: the hub decides and announces it, and every station restarts its flowgraph ($\approx4$\,s).}
+  \say{The whole network uses one mode, chosen by the hub. It climbs one rung at a time, every step up must pass a trial, and it steps down when a node struggles.}
+  \note[item]{Block times (fast policy): 60\,s after too much loss, 120\,s after a lost node, 90\,s after a failed trial (180\,s when a node clearly could not follow); doubled on each repeat, at most 900\,s; reset when a trial passes.}
+  \note[item]{One mode for all: the hub runs one receive chain and all nodes decode the same downlink stream. Per-node modes would need several receive chains at the hub or a flowgraph restart ($\approx4$\,s) per turn.}
+  \note[item]{From 48k BPSK to 384k QPSK: four rungs, about 12\,dB more SNR required.}
+  \note[item]{\emph{A node moves away?} The hub first lengthens its lead-in; after two failed checks the network steps down one rung; if the node is lost, the network goes to 48k, where the node searches first.}
+  \note[item]{768k QPSK: removed from the automatic ladder in v39 (2 of 5 trials failed on 27 Nov; hub receive stall); still selectable by hand.}
+\end{frame}
+
+\begin{frame}{Link quality measured from polling}
+  \small
+  \begin{columns}[T]
+    \begin{column}{.50\textwidth}
+      \begin{itemize}\setlength{\itemsep}{1pt}
+        \item \textbf{Uplink:} reply received or not; frames sent (END byte 44) against frames that passed the CRC.
+        \item \textbf{Downlink:} each node counts missed poll sequence numbers and reports the share in 3 bits of END
+              (7 steps, $\le0.25\,\%$ to $>10\,\%$).
+        \item Every 5\,s per node, over the last 20\,s: reply share, uplink loss, downlink report.
+        \item No test traffic is needed: the polls are the measurement.
+      \end{itemize}
+      \smallskip
+      Wilson score interval, $z=1.28$ ($\approx$90\,\% one-sided):
+      \[
+        \frac{\hat p+\frac{z^2}{2n}\pm z\sqrt{\frac{\hat p(1-\hat p)}{n}+\frac{z^2}{4n^2}}}{1+\frac{z^2}{n}}
+      \]
+    \end{column}
+    \begin{column}{.46\textwidth}
+      \footnotesize
+      \textbf{Decision rule:} act only when the whole interval lies beyond the limit.
+
+      \medskip
+      \centering\footnotesize
+      Trial, 40 polls, limit 20\,\% missed\\[1mm]
+      \begin{tabular}{@{}rrl@{}}
+        \toprule
+        Missed & Interval & Verdict \\
+        \midrule
+        2 (5\,\%) & 2.1--11.4\,\% & pass \\
+        6 (15\,\%) & 9.2--23.6\,\% & continue \\
+        12 (30\,\%) & 21.7--39.9\,\% & fail \\
+        \bottomrule
+      \end{tabular}
+
+      \raggedright\medskip
+      With 20 polls, a link with a true miss rate of 10\,\% shows 20\,\% in some windows by chance;
+      a decision on a single window would move the whole network.
+    \end{column}
+  \end{columns}
+  \note[item]{$z=1.28$: 90\,\% one-sided confidence.}
+  \note[item]{\emph{Why Wilson rather than the normal approximation?} Correct coverage for small $n$ and for proportions near 0 or 1, where the normal interval is too narrow or leaves $[0,1]$.}
+  \note[item]{\emph{Why 20\,s windows?} A trade-off between reaction time and statistical power: about 20 polls per node per window.}
+\end{frame}
+
+\begin{frame}{Rate-change procedure}
+  \begin{columns}[c]
+    \begin{column}{.56\textwidth}
+      \centering
+      \begin{tikzpicture}[->,>=Stealth,node distance=9mm and 13mm,
+          st/.style={draw=navy!70,fill=lightnavy,rounded corners=1pt,minimum width=19mm,minimum height=8mm,font=\scriptsize,align=center}]
+        \node[st] (S) {STEADY\\check every 5\,s};
+        \node[st,right=of S] (A) {ANNOUNCE\\target in polls};
+        \node[st,below=of A] (G) {GO\\3 polls, 0.15\,s};
+        \node[st,below=of S] (R) {RESTART\\$\approx4$\,s};
+        \node[st,below=of R] (T) {TRIAL\\15\,s / 20\,s};
+        \node[st,right=of T] (B) {BACK DOWN\\block the mode};
+        \path (S) edge node[above,font=\tiny]{step due} (A)
+              (A) edge node[right,font=\tiny]{all confirmed} (G)
+              (A) edge[bend right=25] node[above,font=\tiny]{cancelled} (S)
+              (G) edge node[above,font=\tiny]{1\,s later} (R)
+              (R) edge node[left,font=\tiny]{step up} (T)
+              (T) edge node[above,font=\tiny]{fail} (B)
+              (B) edge[bend right=20] node[right,font=\tiny]{} (R)
+              (T) edge[bend left=55] node[left,font=\tiny]{pass} (S);
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{.42\textwidth}
+      \footnotesize
+      \begin{itemize}
+        \item Nodes confirm the target in END; the announcement lasts at least 4\,s.
+        \item A step up not confirmed within 12\,s is cancelled and not announced again for 2\,min.
+        \item A step down proceeds after 12\,s regardless: the silent node may be the one with the poor link.
+        \item GO is sent to the broadcast address; all stations switch 1\,s after the first GO.
+        \item A trial ends early on clear failure: no node heard 6\,s after the switch, 3 consecutive missed polls, or $<60\,\%$ of the first 6 answered.
+        \item Backing down needs no announcement: trial polls carry the previous mode. A node that loses the hub during a trial returns to it after 7\,s.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \note[item]{Trial length: 15\,s (BPSK), 20\,s (QPSK), extended up to 60\,s while the evidence is inconclusive; at least 8 polls per node.}
+  \note[item]{v39: no probes of absent nodes during the first 8\,s of a trial, so the trial's nodes are polled first. Cause: on 27 Nov two trials failed on one missed first reply per node, although both nodes answered every later poll.}
+  \note[item]{\emph{Why restart the flowgraph?} A mode fixes the resampler, filters and modulation; each copy is a tested file, and changing blocks at run time would modify the tested flowgraph.}
+\end{frame}
+
+\begin{frame}{Rate-control thresholds (default policy)}
+  \footnotesize
+  \begin{tabular}{@{}L{30mm}L{56mm}L{45mm}@{}}
+    \toprule
+    Check (per node) & Limit & Rationale \\
+    \midrule
+    step up (last 20\,s) & replies $\ge85\,\%$, uplink loss $\le35\,\%$ & loss at this mode does not predict loss at the next \\
+    trial (BPSK 15\,s, QPSK 20\,s) & replies $\ge80\,\%$; loss $\le$ previous loss $+10$ points (12--35\,\%); new mode carries $\ge1.25\times$ the previous goodput & a larger increase indicates the SNR limit \\
+    step down (2 checks in a row) & replies $<75\,\%$; or loss $>25\,\%$ and one rung lower lost 10 points less; or loss $>45\,\%$ & loss independent of the rate is not reduced by a slower mode \\
+    after a failed trial & 90\,s blocked (180\,s if a node dropped out); twice in a row: blocked until ``Automatic'' & one retry covers a transient fade \\
+    \bottomrule
+  \end{tabular}
+
+  \bigskip
+  \normalsize
+  \begin{columns}[T]
+    \begin{column}{.48\textwidth}
+      \textbf{Previous policy (v37).} QPSK required $\le3\,\%$ uplink loss. On 20 Nov node A clipped the hub and lost 7--28\,\% of its frames at both 96k and 192k BPSK;
+      the rule held the network at 192k BPSK, while 768k QPSK set by hand carried eight times as much.
+    \end{column}
+    \begin{column}{.48\textwidth}
+      \textbf{Simulated, 8\,min:} with A losing 15\,\% at every mode, 5.3\,MB delivered instead of 0.2\,MB, no node offline.
+      For a node at its SNR limit both policies settle at the same mode.
+      \opt{rate-policy careful} restores v37.
+    \end{column}
+  \end{columns}
+  \note[item]{Default since v38 (``fast'' policy). The goodput condition ensures that a step up pays off despite a somewhat higher loss.}
+  \note[item]{\emph{35\,\% loss acceptable?} ARQ repairs the losses; the quantity that matters is goodput, which the trial checks directly.}
+  \note[item]{v37 limits for comparison: into QPSK $\ge90\,\%$ replies, $\le3\,\%$ uplink loss, $\le5\,\%$ downlink loss.}
+\end{frame}
+
+\begin{frame}{Manual mode selection}
+  \begin{columns}[T]
+    \begin{column}{.52\textwidth}
+      \begin{algorithm}[H]
+        \scriptsize
+        \caption{\code{RateControl.set\_manual}}
+        announce, flagged ``by hand'' (POLL byte 40, bit 7)\;
+        go when every node has confirmed, or after 12\,s\;
+        every station restarts at the new mode\;
+        \eIf{no node heard within 25\,s}{return to the previous mode; block this one for 60\,s}{
+          stay; nodes not heard are named in the window}
+      \end{algorithm}
+    \end{column}
+    \begin{column}{.44\textwidth}
+      \begin{itemize}
+        \item No trials and no automatic changes while a mode is set by hand: measurements are repeatable.
+        \item The 25\,s rule ensures that a mode no node can follow does not strand the network.
+        \item At a node, a hand-set mode is treated as the hub's home: if the hub goes quiet, the node waits 20\,s there before searching.
+        \item ``Automatic'' returns control; links are judged afresh for 20\,s, and modes blocked after two failures may be tried again.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \medskip
+  \src{27 Nov: 768k QPSK set by hand repeatedly lost both nodes after the automatic trial had failed it (see Results).}
+  \note[item]{Manual selection is the way to reach 768k QPSK in v39.}
+  \note[item]{Used for throughput measurements: a fixed mode removes trials and switches from the measurement.}
+\end{frame}

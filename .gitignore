@@ -1,0 +1,18 @@
+# station data written at run time
+logs/
+received_files/
+failover_state/
+station_state/
+tranceiver_station_*.py
+test_img.jpg
+*.pem
+__pycache__/
+*.pyc
+# LaTeX build files
+*.aux
+*.log
+*.nav
+*.out
+*.snm
+*.toc
+*.vrb

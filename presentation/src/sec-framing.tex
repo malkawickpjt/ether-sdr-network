@@ -1,0 +1,191 @@
+% ===========================================================================
+\section[Framing]{Framing}\label{sec:framing}
+% ===========================================================================
+
+\begin{frame}[fragile,label=t-frame]{Frame format (BPSK modes and all control frames)}
+  \centering
+  \begin{tikzpicture}
+    \node[fld,fill=lightnavy,minimum width=16mm] (a) at (0,0) {access code\\4\,B};
+    \node[fld,fill=lightnavy,minimum width=16mm,right=0 of a] (b) {length $\times2$\\4\,B};
+    \node[fld,minimum width=88mm,right=0 of b,font=\scriptsize] (c) {protocol frame, 60\,B};
+    \node[fld,fill=lightnavy,minimum width=14mm,right=0 of c] (d) {CRC-32\\4\,B};
+    \node[font=\tiny,above=0 of c] {72 bytes on air; shaded fields are added by the flowgraph};
+    \begin{scope}[yshift=-15mm]
+      \node[fld,minimum width=13mm] (f1) at (0.8,0) {magic\\2\,B};
+      \node[fld,minimum width=19mm,right=0 of f1] (f2) {session id\\4\,B};
+      \node[fld,minimum width=13mm,right=0 of f2] (f3) {index\\2\,B};
+      \node[fld,minimum width=13mm,right=0 of f3] (f4) {total\\2\,B};
+      \node[fld,minimum width=10mm,right=0 of f4] (f5) {len\\1\,B};
+      \node[fld,minimum width=12mm,right=0 of f5] (f6) {dst|src\\4+4 bit};
+      \node[fld,minimum width=46mm,right=0 of f6,font=\scriptsize] (f7) {payload, 48\,B};
+    \end{scope}
+    \draw[mid,densely dotted] (c.south west)--(f1.north west) (c.south east)--(f7.north east);
+    \node[font=\tiny,anchor=north east] at (f7.south east) {\texttt{struct ">HIHHBB48s"}};
+  \end{tikzpicture}
+
+  \medskip
+  \footnotesize
+  \begin{tabular}{@{}lL{115mm}@{}}
+    \toprule
+    Field & Meaning \\
+    \midrule
+    magic & \code{BBAA} uplink, \code{EEAA} downlink, \code{5555} filler, \code{555A} padding \\
+    session id & 28 random bits; bits 28--30 carry the traffic class (readable without decryption) \\
+    index, total & chunk $i$ of $N\le65\,520$; total \code{FFFE}: MAC frame, \code{FFFF}: ARQ frame \\
+    len & bytes used (0--48) in bits 0--5; bits 6--7: number of chunks following the header $-1$ (QPSK) \\
+    dst\,|\,src & 4 bits each: 0 broadcast, 1--14 nodes, 15 hub \\
+    \bottomrule
+  \end{tabular}
+  \say{Every 60-byte frame says which message it belongs to, which piece it is, and the destination and source station in four bits each; the flowgraph adds the access code, the length and a CRC-32.}
+  \note[item]{The magic lets the application re-align the received byte stream after a restart or a lost byte, distinguishes uplink, downlink, filler and padding, and identifies frames of the format used before 26 Nov (\code{AABB}, \code{AAEE}), which are reported as a version mismatch.}
+  \note[item]{\emph{Why 2 bytes of magic?} With 1 byte, random data match 1 time in 256; with 2 bytes, 1 in 65\,536.}
+  \note[item]{The class in the session id lets the hub schedule encrypted traffic it cannot read.}
+\end{frame}
+
+\begin{frame}{Field sizes}
+  \footnotesize
+  \begin{tabular}{@{}llL{45mm}L{55mm}@{}}
+    \toprule
+    Field & Size & Provides & Rationale \\
+    \midrule
+    magic & 2\,B & direction, filler marker, re-alignment after a restart & 1 byte would match random data 256 times as often \\
+    session id & 4\,B & $2^{28}$ identifiers + class & with 3 bytes, a new message would be discarded as a duplicate in a few cases per thousand \\
+    index, total & 2+2\,B & $65\,520\times48$\,B = 3.14\,MB per message & larger files are sent in parts (Sec.~\ref{sec:apps}); a third byte would cost 2\,B in every frame \\
+    len & 1\,B & 0--48 needs 6 bits; 2 bits spare & the spare bits count up to 4 chunks per header \\
+    dst\,|\,src & 4+4 bits & 14 nodes & one byte each (until 26 Nov) took a payload byte; packing them gave +2.1\,\% throughput \\
+    payload & 48\,B & the unit resent by ARQ & POLL, END and status reports fit in one frame \\
+    \bottomrule
+  \end{tabular}
+
+  \medskip
+  Header: 12\,B. Overhead per packet on air: $8$ (radio header) $+\,4$ (CRC) $+\,12 = 24$\,B.
+
+  \smallskip
+  Each frame carries its session, index and total and can be interpreted on its own:
+  chunks may arrive in any order, and ARQ can request any single chunk.
+  \note[item]{48-byte payload: large enough for POLL, END and status reports in one frame; small enough that BPSK frame loss stays moderate (goodput analysis two slides on).}
+  \note[item]{\emph{Why fixed-length frames?} The flowgraph's packet sync relies on one length per mode (robust to corrupted length fields); variable lengths would need packet boundaries passed through GNU Radio.}
+  \note[item]{\emph{Why not 5 address bits?} Not needed for five SDRs; 4 bits give 14 nodes and fit with the source address in one byte.}
+\end{frame}
+
+\begin{frame}[fragile]{QPSK modes: four chunks per packet}
+  \centering
+  \begin{tikzpicture}
+    \node[fld,fill=lightnavy,minimum width=14mm] (a) at (0,0) {access+len.\\8\,B};
+    \node[fld,minimum width=15mm,right=0 of a] (h) {header\\12\,B};
+    \node[fld,minimum width=22mm,right=0 of h,font=\scriptsize] (c1) {chunk $k$\\[-1pt]{\tiny 48\,B}};
+    \node[fld,minimum width=22mm,right=0 of c1,font=\scriptsize] (c2) {chunk $k{+}1$\\[-1pt]{\tiny 48\,B}};
+    \node[fld,minimum width=22mm,right=0 of c2,font=\scriptsize] (c3) {chunk $k{+}2$\\[-1pt]{\tiny 48\,B}};
+    \node[fld,minimum width=22mm,right=0 of c3,font=\scriptsize] (c4) {chunk $k{+}3$\\[-1pt]{\tiny 48\,B}};
+    \node[fld,fill=lightnavy,minimum width=12mm,right=0 of c4] (crc) {CRC\\4\,B};
+    \draw[decorate,decoration={brace,amplitude=2mm},thick,navy!70] (h.north west)--(c4.north east) node[midway,above=2.5mm,font=\tiny]{204-byte radio packet (216\,B on air with CRC and radio header)};
+  \end{tikzpicture}
+
+  \medskip
+  \begin{columns}[T]
+    \begin{column}{.48\textwidth}
+      \begin{itemize}
+        \item Data share $192/216=89\,\%$ instead of $48/72=67\,\%$.
+        \item The receiver expands each packet into four 60-byte frames; ARQ still operates per 48-byte chunk.
+        \item A packet may also hold up to three single frames (status, ACK); the remainder is padded.
+      \end{itemize}
+    \end{column}
+    \begin{column}{.48\textwidth}
+      \begin{itemize}
+        \item The two copies of POLL or END, and both copies of a duplicated chunk, are always placed in different packets.
+        \item Cost: control frames occupy a whole packet; a poll at 192k QPSK takes 36\,ms instead of 12\,ms.
+        \item The setting must be identical on every PC (\opt{packing on|off}).
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \src{\code{pack\_burst()} in sdr\_link.py; protocol 8 (26 Nov).}
+  \note[item]{Bits 6--7 of the len field give the number of chunks following the header minus one, hence at most four.}
+  \note[item]{Losing one packet loses four chunks; acceptable at the QPSK operating points ($\le8$\,\% frame loss), see next slide.}
+  \note[item]{36\,ms: two POLL copies, each a full 216-byte packet of 18\,ms at 192k QPSK; unpacked they would take 6\,ms each.}
+\end{frame}
+
+\begin{frame}{Chunks per packet and goodput under frame loss}
+  \begin{columns}[c]
+    \begin{column}{.55\textwidth}
+      \centering
+      \begin{tikzpicture}
+        \begin{axis}[width=78mm,height=55mm,xmin=0,xmax=30,ymin=0.2,ymax=0.95,
+          xlabel={\scriptsize loss $p$ of a 72-byte frame (\%)},ylabel={\scriptsize goodput / bit rate},
+          tick label style={font=\tiny},legend style={font=\tiny,at={(0.98,0.98)},anchor=north east,draw=rulegrey},
+          axis line style={mid},grid=major,grid style={rulegrey!60}]
+          \fill[accent!8] (axis cs:0,0.2) rectangle (axis cs:8,0.95);
+          \node[font=\tiny,accent] at (axis cs:4,0.25) {QPSK};
+          \node[font=\tiny,navy] at (axis cs:20,0.25) {BPSK up to 20\,\%};
+          \addplot[navy,thick,domain=0:30,samples=61] {48/72*(1-x/100)^(72/72)};
+          \addplot[mid,thick,dashed,domain=0:30,samples=61] {96/120*(1-x/100)^(120/72)};
+          \addplot[accent,thick,domain=0:30,samples=61] {192/216*(1-x/100)^(216/72)};
+          \legend{1 chunk (72\,B),2 chunks (120\,B),4 chunks (216\,B)}
+        \end{axis}
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{.43\textwidth}
+      Independent bit errors; a packet of $L$ bytes on air:
+      \[
+        P_{\text{loss}}=1-(1-p)^{L/72}
+      \]
+      \[
+        G=\frac{L-24}{L}\,(1-p)^{L/72}
+      \]
+      \footnotesize
+      \begin{tabular}{@{}rrrrr@{}}
+        \toprule
+        $p$ & best & 1 & 2 & 4 \\
+        \midrule
+        1\,\%  & 89 & 66 & 79 & \textbf{86} \\
+        3\,\%  & 81 & 65 & 76 & \textbf{81} \\
+        8\,\%  & 71 & 61 & \textbf{70} & 69 \\
+        20\,\% & 56 & 53 & \textbf{55} & 46 \\
+        28\,\% & 49 & \textbf{48} & 46 & 33 \\
+        \bottomrule
+      \end{tabular}
+
+      \smallskip
+      QPSK modes operate at $\le8\,\%$: four chunks. BPSK modes operate up to 20\,\%: one chunk is within 2 points of the optimum.
+      Simulated: 300\,KB transfers take 22\,\% less time.
+    \end{column}
+  \end{columns}
+  \note[item]{$p$: loss probability of a 72-byte frame; a packet of $L$ bytes behaves like $L/72$ such frames under independent bit errors. ``best'': optimum over any number of chunks per header.}
+  \note[item]{Burst losses (a whole burst missed) do not depend on the packet length, so they do not penalise packing.}
+  \note[item]{22\,\% less time: protocol 8 against protocol 7 in simulation, 300\,KB transfers.}
+\end{frame}
+
+\begin{frame}{Burst structure and transmit pacing}
+  \centering
+  \begin{tikzpicture}[x=1mm,y=1mm]
+    \foreach \x/\w/\t/\c in {0/16/lead-in\\3--10 fillers/lightnavy, 16/10/status\\if asked/white,
+      26/40/data frames up to the grant/white, 66/10/END\\$\times2$/accent!12, 76/16/trail\\fillers/lightnavy}
+      {\draw[navy!70,fill=\c] (\x,0) rectangle ++(\w,8); \node[font=\tiny,align=center] at (\x+\w/2,4) {\t};}
+    \draw[arr] (0,-2)--(95,-2) node[right,font=\tiny]{time};
+  \end{tikzpicture}
+
+  \medskip
+  \begin{columns}[T]
+    \begin{column}{.48\textwidth}
+      \footnotesize
+      \textbf{Lead-in}: lets the AGC, FLL, timing and Costas loops lock (3 fillers by default, up to 10 for a node whose replies are lost).\\
+      \textbf{END}: frames still queued, urgent flags, best class, sessions requesting status, mode confirmation,
+      downlink loss, frames sent.\\
+      \textbf{Trail}: pushes the last frame out of the Pluto's 32\,768-sample TX buffer (43\,ms at 768\,kS/s).
+    \end{column}
+    \begin{column}{.48\textwidth}
+      \begin{algorithm}[H]
+        \scriptsize
+        \caption{TxPacer.push}
+        \eIf{own stream still on air}{append, no lead-in}{
+          prepend $n$ fillers; start $\approx$ now$+30$\,ms\;}
+        at the end of a burst append the trail\;
+        busy\_until $\leftarrow$ start $+$ packets$\times T_{\text{pkt}}$\;
+        never more than 0.3\,s ahead of the antenna\;
+      \end{algorithm}
+      {\scriptsize Motivation: v22 underestimated air time by a factor of 30; the backlog of several minutes stalled the hub.}
+    \end{column}
+  \end{columns}
+  \note[item]{The pacer models when each sample reaches the antenna; data are never queued more than 0.3\,s ahead, so polls and replies are not delayed behind a backlog.}
+  \note[item]{``now + 30\,ms'': the host-to-antenna latency.}
+  \note[item]{The lead-in length for each node is set by the hub (POLL byte 44) and adapted after every slot (MAC section).}
+\end{frame}

@@ -1,0 +1,225 @@
+% ===========================================================================
+\section[Overview]{System overview}
+% ===========================================================================
+
+\begin{frame}[label=t-req]{Course requirements and how Ether meets them}
+  \scriptsize
+  \setlength{\tabcolsep}{3pt}
+  \renewcommand{\arraystretch}{1.3}
+  \begin{tabular}{@{}L{31mm}L{60mm}L{44.5mm}@{}}
+    \toprule
+    \textbf{Handout} (core layer) & \textbf{Ether} & \textbf{Seen working on the radios} \\
+    \midrule
+    two transceivers; a real two-way link
+      & five SDR stations (hub E, nodes A--D); each hub--node link is two-way at once (FDD); node to node via the hub
+      & 1 Dec: texts A$\leftrightarrow$B, A$\leftrightarrow$C, pictures A$\leftrightarrow$B; 27 Nov: files 2.2\,MB A$\to$B, 1.6\,MB B$\to$A \\
+    digital modulation (BPSK or QPSK)
+      & differential BPSK and QPSK; five modes, 8--171\,kbit/s, chosen by the hub
+      & 1 Dec: 48k BPSK to 384k QPSK with three nodes, every trial passed \\
+    packetization and reassembly
+      & 48-byte chunks; session, index and total in every frame; reassembly in any order; files in parts of 3.1\,MB
+      & 20 Nov: 11.6\,MB video in four parts to three nodes, SHA-256 correct \\
+    unique addressing: a receiver responds only to its own address
+      & 4-bit destination and source in every frame; a node answers only its own polls and keeps only frames for its address or broadcast
+      & every poll and reply names its node (logs); demo: A$\to$B is not shown at C \\
+    CRC error detection; discard corrupted
+      & CRC-32 on every packet, checked in the flowgraph; a packet that fails is dropped, and ARQ asks for it again
+      & frames lost per node: dashboard and logs \\
+    acknowledgement on receipt; ACK-based reliable delivery
+      & selective-repeat ARQ per hop, ending with an ACK; \checkmark{} hub has it, \checkmark\checkmark{} destination confirmed
+      & 20 Nov: 28 transfers, none failed; 1 Dec: 43 messages via the hub, all delivered \\
+    payloads: text, images, audio clips
+      & text, pictures (scaled JPEG), sound clips (wav, mp3, ogg, m4a), any file
+      & text, pictures, files: every test day; sound clips: simulator, live demo \\
+    an application on top
+      & chat window on every station: direct, broadcast and urgent messages, delivery ticks, user names
+      & every test day; demonstration \\
+    \bottomrule
+  \end{tabular}
+  \say{Every mandatory item of the brief is implemented; the right column says where we saw it work on the radios.}
+  \note[item]{Two-way: the hub and a node transmit at the same time on two frequencies, so each hub--node link is a direct two-way link; node to node goes through the hub, with an ACK on each hop and a receipt end to end.}
+  \note[item]{Addressing in code: \code{NodeEngine} ignores frames whose destination is neither its address nor broadcast (0), and answers only polls addressed to it. Encryption adds a second barrier: a node cannot read another pair's messages.}
+  \note[item]{CRC: \code{crc32\_bb} appends 4 bytes at the transmitter and checks them at the receiver; a failed packet never reaches Python. The missing chunks are then listed in the next status report and resent.}
+  \note[item]{1 Dec figures: hub log (v39, build cefc45, 3.4/1.8\,GHz band). The 43 messages are those the hub sent or relayed (33 texts, 8 pictures, 2 files); six control sessions to nodes that were offline timed out, as designed.}
+  \note[item]{Sound clips take the same path as pictures (only the header differs); the v25 simulation sent voice messages; the receiver saves a clip as .wav and plays it.}
+\end{frame}
+
+\begin{frame}[label=t-bonus]{Bonus items of the handout, and further additions}
+  \scriptsize
+  \setlength{\tabcolsep}{3pt}
+  \renewcommand{\arraystretch}{1.12}
+  \begin{tabular}{@{}L{30mm}L{86mm}L{19.5mm}@{}}
+    \toprule
+    \textbf{Bonus item} & \textbf{Ether} & \textbf{Details} \\
+    \midrule
+    encryption
+      & RSA-OAEP-2048 key exchange on joining; Fernet (AES-128-CBC + HMAC-SHA256) on every message to one station; end to end between nodes, the hub relays ciphertext; broadcasts in plain text
+      & Security \\
+    priority-based message handling
+      & six classes (control, urgent, text, audio, image, file); urgent: its node is polled at once; short messages before long transfers; long transfers share by weighted round-robin
+      & Traffic classes \\
+    graphical dashboards
+      & \code{dashboard.py}: mode, nodes online, polls answered, frames lost, SNR, level and gain per node, transfers with speeds, events
+      & next slide \\
+    \bottomrule
+  \end{tabular}
+
+  \smallskip
+  \small\textbf{Further additions} {\footnotesize(``other meaningful modifications'')}
+  \scriptsize
+  \begin{columns}[T]
+    \begin{column}{.49\textwidth}
+      \begin{itemize}
+        \item a network: hub and up to 14 nodes, relaying, broadcast with ARQ
+        \item automatic rate: five modes; every step up is a trial
+        \item four chunks per QPSK packet (protocol 8)
+        \item files up to 200\,MB in parts; LZMA; SHA-256 check
+      \end{itemize}
+    \end{column}
+    \begin{column}{.49\textwidth}
+      \begin{itemize}
+        \item hub failover, signed successors (on the radios 27 Nov)
+        \item automatic receive gain per node; pilot SNR on every link
+        \item automatic choice of the best-placed hub (simulated only)
+        \item simulator with the real protocol code; emulator; log triage
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \say{All three bonus items are in: encryption, priorities and a dashboard; beyond them, the brief's two-node link became a network with automatic rate and hub failover.}
+  \note[item]{The class travels in the session id, outside the encryption, so the hub can schedule traffic whose content it cannot read.}
+  \note[item]{Automatic hub choice was tested in simulation only; say so if asked.}
+\end{frame}
+
+\begin{frame}[label=t-dash]{Graphical dashboard: the hub on 1 December}
+  \centering
+  \includegraphics[width=.72\textwidth]{dashboard_1dec_1354.png}
+
+  \vspace{1mm}
+  {\scriptsize\color{mid}\code{dashboard.py} replaying the hub's log of 1 Dec up to 13:54:20 (v39): 384k QPSK with three nodes online;
+  a 2.25\,MB file from A arrived at 119\,kbit/s, 70\,\% of the mode's 171\,kbit/s.\par}
+  \say{The dashboard reads the hub's log and shows the mode, every node's link and every transfer; this is the hub on 1 December at 13:54, at 384k QPSK with three nodes.}
+  \note[item]{Made with \code{dashboard.py --replay <run folder> --screenshot} on the hub's log cut at 13:54:20; the program is unchanged, and live it shows the same while the network runs.}
+  \note[item]{The orange line is the dashboard's clipping warning (the hub's level reached +1.8\,dBFS); in that window no frame was lost.}
+  \note[item]{Upper charts: mode over the last 15 minutes (the climb 13:47--13:51) and polls answered per node.}
+\end{frame}
+
+\begin{frame}[label=t-problem]{Problem statement}
+  \small
+  \begin{columns}[T]
+    \begin{column}{.54\textwidth}
+      \textbf{Objective.} A two-way digital communication network of software-defined radios: a hub and up to
+      14 nodes (4-bit address) exchange text, pictures, sound clips and files of several MB, reliably, with
+      addressing, acknowledgements and CRC, at the fastest mode the links allow.
+
+      \smallskip
+      Five stations are built (hub E, nodes A--D), one per SDR.
+
+      \smallskip
+      \textbf{Platform.} ANTSDR E200 (AD9363 transceiver, 325\,MHz--3.8\,GHz; Zynq-7020),
+      connected by IIO over Ethernet to a Windows PC. GNU Radio 3.10 for signal processing, Python for the protocol.
+    \end{column}
+    \begin{column}{.42\textwidth}
+      \textbf{Constraints}
+      \begin{enumerate}
+        \item Host latency between antenna and Python: 30--50\,ms
+        \item Packet duration 4.5--48\,ms, depending on the mode
+      \end{enumerate}
+    \end{column}
+  \end{columns}
+  \medskip
+  \begin{block}{Consequence for medium access}
+    Carrier sensing in the host acts on a channel state 30--50\,ms old, up to 11 packet durations at 768k QPSK.
+    Access is therefore coordinated centrally: the hub polls the nodes.
+  \end{block}
+  \say{Our objective is a reliable two-way network of radios, not just one link. The key constraint is the 30--50\,ms between the antenna and Python: carrier sensing in the host would act on old information, so the hub polls the nodes.}
+  \note[item]{The handout sets no number of nodes. Design limit 14 nodes (4-bit address); five stations configured because we have five SDRs; simulated with 10 and 14 nodes.}
+  \note[item]{Host latency components: OS scheduling, Ethernet/IIO buffers, GNU Radio block buffers, ZeroMQ queues.}
+  \note[item]{\emph{Why Python for the protocol?} Protocol decisions are made per turn (tens to hundreds of ms); all sample-rate processing stays in GNU Radio's C++ blocks.}
+  \note[item]{\emph{Why not a MAC on the Zynq?} It would give $\mu$s timing but needs firmware/HDL work; polling makes $\mu$s timing unnecessary.}
+\end{frame}
+
+\begin{frame}[label=t-topo]{Topology: star with frequency-division duplex}
+  \begin{columns}[c]
+    \begin{column}{.50\textwidth}
+      \centering
+      \begin{tikzpicture}[scale=.9,
+        st/.style={circle,draw=navy,fill=lightnavy,minimum size=11mm,font=\scriptsize,align=center}]
+        \node[st,fill=navy!85,text=white] (E) at (0,0) {Hub\\E};
+        \node[st] (A) at (150:2.6) {A};
+        \node[st] (B) at (90:2.3) {B};
+        \node[st] (C) at (30:2.6) {C};
+        \node[st,dashed] (D) at (-90:2.0) {D};
+        \foreach \n in {A,B,C} {
+          \draw[arr] ([xshift=-1mm]E.center) -- (\n);
+          \draw[darr,accent] (\n) to[bend left=12] (E);
+        }
+        \draw[arr] (E) -- (D);
+        \draw[darr,accent] (D) to[bend left=12] (E);
+        \node[lbl,anchor=west] at (1.2,-1.6) {\textcolor{navy}{---} downlink $f_1$\\\textcolor{accent}{- - -} uplink $f_2$};
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{.46\textwidth}
+      \small
+      \begin{itemize}
+        \item The hub transmits on $f_1$ and receives on $f_2$; nodes do the reverse.
+        \item The downlink has a single transmitter and is collision-free.
+        \item The uplink is shared; a node transmits only when polled.
+        \item Nodes cannot hear each other; traffic between nodes is relayed by the hub.
+        \item The hub is full duplex: the downlink continues while a node replies.
+      \end{itemize}
+      \medskip
+      {\footnotesize Address field: 4 bits (0 broadcast, 1--14 nodes, 15 hub). Five stations are configured, one per SDR.}
+    \end{column}
+  \end{columns}
+  \src{Alternative considered: a single frequency (TDD) halves the hub's capacity and adds transmit/receive turnaround.}
+  \say{One hub and many nodes on two frequencies: the hub sends on one and listens on the other, so every hub--node link works in both directions at once; nodes reach each other through the hub.}
+  \note[item]{Bands: the launcher's default is 2.4\,GHz (hub transmits 2424.5\,MHz, receives 2449.5\,MHz; nodes the reverse); 1 Dec ran on the 3.4/1.8\,GHz pair. Every PC must use the same band.}
+  \note[item]{Costs of the star: node-to-node traffic uses the air twice; the hub is a single point of failure (addressed by failover, Fault tolerance section).}
+  \note[item]{\emph{Why not a mesh?} It needs distributed access control and routing; with 30--50\,ms host latency, distributed contention leads to collisions.}
+  \note[item]{\emph{Why FDD rather than TDD?} Full-duplex hub, no turnaround, the downlink is never interrupted by polling. Cost: a second frequency and a duplex separation.}
+  \note[item]{\emph{Scaling to 14 nodes?} Idle nodes cost routine polls (at most 1/4 of uplink time). Simulation (\code{test\_scale.py}): 10 and 14 nodes, 5\,min at 5\,\% frame loss, every message delivered, no collisions.}
+\end{frame}
+
+\begin{frame}[label=t-arch]{Software architecture of a station}
+  \centering
+  \begin{tikzpicture}[node distance=8mm]
+    \node[blk,minimum width=62mm] (ui) {\textbf{chat\_ui.py} (PyQt5)\\text, pictures, sound, files; mode menu at the hub};
+    \node[blk,minimum width=62mm,below=of ui] (eng) {\textbf{sdr\_link.py} protocol engine\\polling, ARQ, classes, rate control, keys; single engine thread};
+    \node[blk,minimum width=62mm,below=of eng] (fg) {\textbf{GNU Radio flowgraph} (one copy per mode)\\modulator, receiver, packet sync, CRC-32};
+    \node[dev,minimum width=62mm,below=of fg] (sdr) {ANTSDR E200 at 192.168.1.10, 768\,kS/s complex};
+    \draw[arr,<->] (ui) -- node[right,lbl]{Qt signals / command queue} (eng);
+    \draw[arr,<->] (eng) -- node[right,lbl]{ZeroMQ: PUSH :5555, SUB :5556} (fg);
+    \draw[arr,<->] (fg) -- node[right,lbl]{IIO over Ethernet} (sdr);
+    \node[blk,right=14mm of eng,minimum width=36mm,fill=white] (rs) {\textbf{run\_station.py}\\checks the PC, writes the\\flowgraph copies, starts and\\restarts both processes, logs};
+    \node[blk,above=6mm of rs,minimum width=36mm,fill=white] (la) {\textbf{launcher.py}\\desktop dialog; builds\\the run\_station command};
+    \node[blk,below=6mm of rs,minimum width=36mm,fill=white] (db) {\textbf{dashboard.py, triage.py}\\read the logs only};
+    \draw[arr] (la) -- (rs);
+    \draw[arr,densely dotted] (rs.west) -- ++(-5mm,0) |- (fg.east);
+    \draw[arr,densely dotted] (rs.west) -- ++(-5mm,0) |- (ui.east);
+  \end{tikzpicture}
+  \src{Side ports of the flowgraph: received level :5557, pilot SNR :5558, gain/frequency control (XML-RPC) :18080.}
+  \say{Each station runs two programs: a GNU Radio flowgraph that does all signal processing, and a Python application with the protocol and the chat window; they exchange bytes over ZeroMQ.}
+  \note[item]{Two processes per station: the GNU Radio flowgraph and the Python application, connected by ZeroMQ; \code{run\_station.py} supervises both.}
+  \note[item]{Single engine thread: decoded frames, levels, pilot SNR and GUI commands are placed in one queue and processed in order by one thread. No protocol state is shared between threads, so no locks and no race conditions.}
+  \note[item]{\emph{Why separate processes?} A flowgraph crash or an SDR reset does not end the application; transfers continue across a flowgraph restart (mode switch $\approx4$\,s).}
+  \note[item]{On a mode switch the application closes its ZeroMQ sockets before the launcher replaces the flowgraph copy.}
+\end{frame}
+
+\begin{frame}[label=t-seq]{Delivery sequence of a message from node A to node B}
+  \begin{enumerate}
+    \item \textbf{Queueing.} A encrypts the message with the A--B pair key, segments it into 48-byte chunks and queues one session (class \emph{text}).
+    \item \textbf{Poll.} E polls A on $f_1$ with a grant $G$ (number of frames). A replies within 0.15\,s or skips the poll.
+    \item \textbf{Uplink burst.} A transmits lead-in fillers, its frames and END (twice) on $f_2$.
+    \item \textbf{Relay.} E checks each CRC, acknowledges to A (\checkmark) and forwards each chunk to B immediately (cut-through).
+    \item \textbf{Confirmation.} B's status report at its next poll shows no missing chunk.
+    \item \textbf{Receipt.} E sends A a DELIVERED receipt (\checkmark\checkmark).
+  \end{enumerate}
+  \medskip
+  {\footnotesize Steps 2--3: medium access (Sec.~\ref{sec:mac}).\quad Steps 4--6: ARQ and relaying (Sec.~\ref{sec:arq}).\quad Step 1: encryption (Sec.~\ref{sec:sec}).}
+  \say{A message from A to B is encrypted for B, cut into chunks, sent when the hub polls A, acknowledged by the hub, forwarded to B, and confirmed back to A with a delivery receipt.}
+  \note[item]{\checkmark: the hub holds every chunk. \checkmark\checkmark: the destination has confirmed.}
+  \note[item]{Each hop has its own ARQ session (A$\to$E and E$\to$B).}
+  \note[item]{Cut-through: the hub forwards chunks as they arrive, so a long transfer takes about one hop time, not two.}
+  \note[item]{If B is absent, the hub keeps the message and retries for up to 10\,min.}
+  \note[item]{\emph{Poll missed by A?} The hub polls again; nothing is lost. A poll older than 0.15\,s is not answered, so a late reply cannot overlap the next node's turn.}
+\end{frame}

@@ -1,0 +1,22 @@
+Ether slides v7 (6 Dec 2026)
+
+Two decks from the same sources:
+  talk       28 slides, for the formal presentation at the final evaluation
+  full deck  every technical slide plus the backup slides, for questions and technical explanations
+Each comes with speaker notes. Talk slides carry a "Say:" line: the one sentence to say on that slide.
+
+Build (TeX Live / MiKTeX), each command twice:
+  full deck:   pdflatex main.tex
+  notes:       pdflatex -jobname=main_notes "\def\NOTESONLY{1}\input{main}"
+  talk:        pdflatex -jobname=main_talk "\def\TALKONLY{1}\input{main}"
+  talk notes:  pdflatex -jobname=main_talk_notes "\def\TALKONLY{1}\def\NOTESONLY{1}\input{main}"
+
+Overleaf: upload every file (including dashboard_1dec_1354.png) and compile main.tex.
+For the talk or notes there, add \def\TALKONLY{1} and/or \def\NOTESONLY{1} as the first line of main.tex.
+
+Team members on the title slide: in main.tex, find the line  \newcommand*{\members}{}  (near \title)
+and write the names inside the last pair of braces, separated by \quad (one line) or \\ (one per line),
+for example  \newcommand*{\members}{Name One \quad Name Two \quad Name Three \quad Name Four}
+then rebuild. Left empty, the title slide shows only "Team Ether".
+
+The talk keeps the frames labelled t-... (list in \includeonlyframes in main.tex).

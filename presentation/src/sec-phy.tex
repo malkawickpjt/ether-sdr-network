@@ -1,0 +1,322 @@
+% ===========================================================================
+\section[PHY]{Physical layer}\label{sec:phy}
+% ===========================================================================
+
+\begin{frame}{Frequency plan}
+  \footnotesize
+  \begin{tabular}{@{}lllll@{}}
+    \toprule
+    Setting & Hub TX ($f_1$) & Hub RX ($f_2$) & Separation & Use \\
+    \midrule
+    default (ism\_wifi) & 2424.5\,MHz & 2449.5\,MHz & 25\,MHz & 27 Nov from 13:36; launcher default \\
+    \opt{band ism} & 2424.5\,MHz & 2477.5\,MHz & 53\,MHz & not used on the radios \\
+    \opt{band mobile} & 3400\,MHz & 1800\,MHz & 1.6\,GHz & tests until 27 Nov 13:30; 1 Dec \\
+    \bottomrule
+  \end{tabular}
+
+  \medskip
+  The 2.4\,GHz settings lie in the licence-exempt band (2400--2483.5\,MHz);
+  2424.5 and 2449.5\,MHz fall in the gaps between Wi-Fi channels 1, 6 and 11.
+
+  \bigskip
+  \begin{columns}[T]
+    \begin{column}{.32\textwidth}
+      \textbf{Duplex separation}\\
+      The hub receives while it transmits, through two antennas a few cm apart and without a duplexer.
+      The AD9363 filters reject a signal a few MHz away; tens of MHz suffice.
+    \end{column}
+    \begin{column}{.32\textwidth}
+      \textbf{A 1.6\,GHz separation}\\
+      Free-space loss differs by $20\log_{10}(3.4/1.8)=5.5$\,dB between the directions;
+      frequency offsets in Hz almost double; antennas must cover two bands.
+    \end{column}
+    \begin{column}{.32\textwidth}
+      \textbf{Transmit power}\\
+      A few mW indoors, well below the licence-exempt limit at 2.4\,GHz (typically 100\,mW EIRP).
+    \end{column}
+  \end{columns}
+  \note[item]{Launcher default: hub TX 2424.5\,MHz, RX 2449.5\,MHz; nodes swapped.}
+  \note[item]{Wi-Fi channels (22\,MHz wide): ch.~1 up to 2423, ch.~6 2426--2448, ch.~11 from 2451\,MHz. Our signals are at most 130\,kHz wide on the automatic ladder, so both fit in the gaps. Residual interference: Wi-Fi spectral skirts and Bluetooth hopping; such losses are repaired by ARQ.}
+  \note[item]{The mobile pair (3.4\,GHz, 1.8\,GHz) lies at the edges of mobile-network spectrum and is not licence-exempt. It was used for the tests until 27 Nov 13:30 and again on 1 Dec (v39); 2.4\,GHz was used on 27 Nov from 13:36.}
+  \note[item]{Every PC must use the same band; 2.4\,GHz is the licence-exempt choice.}
+  \note[item]{\emph{Self-interference at the hub?} The 25\,MHz separation is rejected by the receive filters of the AD9363; the hub decodes while transmitting.}
+\end{frame}
+
+\begin{frame}[label=t-modes]{Sample rate, symbol rate and bandwidth of each mode}
+  \begin{columns}[T]
+    \begin{column}{.45\textwidth}
+      \[
+        R_s=\frac{f_s}{\mathit{sps}},\qquad \mathit{sps}=4,\qquad R_b=R_s\cdot b
+      \]
+      \begin{itemize}
+        \item $f_s$: baseband sample rate; it names the \emph{mode} (48--768\,kS/s)
+        \item $b=1$ (BPSK) or $2$ (QPSK)
+        \item Radio always at 768\,kS/s; resampling factor $768\text{k}/f_s$ (16 at 48k)
+        \item Bandwidth $\approx(1+\alpha)R_s=1.35\,R_s$ (RRC, $\alpha=0.35$)
+      \end{itemize}
+      {\footnotesize A mode switch replaces the flowgraph copy only; the AD9363 configuration is unchanged.}
+    \end{column}
+    \begin{column}{.53\textwidth}
+      \centering\footnotesize
+      \begin{tabular}{@{}lrrrr@{}}
+        \toprule
+        Mode & $R_s$ & Packet & Payload & BW \\
+             & kBd   & on air & kbit/s  & kHz \\
+        \midrule
+        48k BPSK  & 12  & 48\,ms  & 8   & 16 \\
+        96k BPSK  & 24  & 24\,ms  & 16  & 32 \\
+        192k BPSK & 48  & 12\,ms  & 32  & 65 \\
+        192k QPSK & 48  & 18\,ms  & 85  & 65 \\
+        384k QPSK & 96  & 9\,ms   & 171 & 130 \\
+        \midrule
+        768k QPSK$^{\dagger}$ & 192 & 4.5\,ms & 341 & 259 \\
+        \color{mid}384k BPSK & \color{mid}96 & \color{mid}6\,ms & \color{mid}64 & \color{mid}130 \\
+        \color{mid}768k BPSK & \color{mid}192 & \color{mid}3\,ms & \color{mid}128 & \color{mid}259 \\
+        \bottomrule
+      \end{tabular}
+
+      \smallskip\raggedright
+      First five rows: automatic ladder (v39).
+      $^{\dagger}$Selectable by hand only. Grey: implemented, not used.\\
+      BPSK packet: 72\,B, 48 of payload ($2/3$).
+      QPSK packet: 216\,B, $4\times48$ of payload ($8/9$).
+    \end{column}
+  \end{columns}
+  \backup{bk-rates}
+  \say{Five modes from 8 to 171\,kbit/s: the sample rate sets the symbol rate at four samples per symbol, and QPSK carries two bits per symbol; the radio itself always runs at 768\,kS/s.}
+  \note[item]{Example: 384k QPSK, $R_s=96$\,kBd, a 216-byte packet lasts 9\,ms and carries $4\times48$\,B, i.e.\ 171\,kbit/s of payload.}
+  \note[item]{BPSK above 192k is not used: 384k BPSK needs about the same SNR as 192k QPSK (twice the noise bandwidth against the 3\,dB QPSK penalty) but carries 64 instead of 85\,kbit/s. Likewise 768k BPSK (128) against 384k QPSK (171).}
+  \note[item]{768k QPSK was removed from the automatic ladder in v39: it failed 2 of 5 trials on 27 Nov and the hub's receiver stalled at that mode (open issue). It remains available by hand.}
+  \note[item]{$\alpha=0.35$: the GNU Radio constellation modulator default; trade-off between bandwidth and timing sensitivity. $\mathit{sps}=4$ in every mode keeps one receiver design; only the resampler changes.}
+\end{frame}
+
+\begin{frame}{Differential BPSK and QPSK}
+  \begin{columns}[c]
+    \begin{column}{.40\textwidth}
+      \centering
+      \begin{tikzpicture}[scale=.85]
+        \draw[->,mid] (-1.4,0)--(1.4,0) node[right,font=\tiny]{I};
+        \draw[->,mid] (0,-1.4)--(0,1.4) node[above,font=\tiny]{Q};
+        \foreach \x in {-1,1} \fill[navy] (\x,0) circle (2pt);
+        \node[font=\tiny,below] at (0,-1.5) {DBPSK};
+        \begin{scope}[xshift=3.3cm]
+          \draw[->,mid] (-1.4,0)--(1.4,0) node[right,font=\tiny]{I};
+          \draw[->,mid] (0,-1.4)--(0,1.4) node[above,font=\tiny]{Q};
+          \foreach \a in {45,135,225,315} \fill[accent] (\a:1) circle (2pt);
+          \node[font=\tiny,below] at (0,-1.5) {DQPSK};
+        \end{scope}
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{.58\textwidth}
+      \begin{itemize}
+        \item Information is carried by the phase change between symbols: $y[n]=x[n]+y[n-1]\bmod M$.
+        \item The Costas loop locks with an ambiguity of $180^\circ$ (BPSK) or $90^\circ$ (QPSK);
+              phase differences are unaffected by it.
+        \item QPSK phase changes are Gray-coded: $00,01,11,10\mapsto0^\circ,90^\circ,180^\circ,270^\circ$.
+        \item A symbol error affects two decisions ($\approx2\times$ BER); CRC-32 detects the
+              damaged frame and ARQ resends it.
+        \item QPSK doubles the bit rate in the same bandwidth for $\approx3$\,dB more SNR
+              (simulated BER $1.1\times10^{-4}$ at 9\,dB BPSK, $1.5\times10^{-4}$ at 12\,dB QPSK).
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \note[item]{Differential coding resolves the carrier-phase ambiguity without a phase reference in the preamble; the price is about twice the bit error rate.}
+  \note[item]{\emph{Why not OFDM?} At $\le259$\,kHz the indoor channel is flat (delay spreads of tens of ns, coherence bandwidth of several MHz), so a single carrier needs no equaliser. OFDM is listed as further work for wider bandwidths.}
+  \note[item]{\emph{Why not 8PSK or 16QAM?} More SNR and tighter carrier and timing recovery; the ladder is currently limited by the receive stall at 768k, not by the modulation order.}
+\end{frame}
+
+\begin{frame}{Transmitter flowgraph}
+  \centering
+  \begin{tikzpicture}[node distance=3mm]
+    \node[dev] (z) {ZMQ PULL\\:5555};
+    \node[blk,right=of z] (t) {tagged\\stream\\60/204\,B};
+    \node[blk,right=of t] (c) {CRC-32\\+4\,B};
+    \node[blk,right=of c] (h) {header\\access code\\+ length$\times$2};
+    \node[blk,right=of h] (m) {mux\\72/216\,B};
+    \node[blk,right=of m] (mod) {constellation\\modulator\\RRC 0.35, sps 4};
+    \node[blk,right=of mod] (lp) {low-pass\\(FFT)};
+    \node[blk,right=of lp] (r) {resampler\\$\uparrow 768\text{k}/f_s$};
+    \node[dev,right=of r] (p) {Pluto\\sink};
+    \foreach \a/\b in {z/t,t/c,c/h,h/m,m/mod,mod/lp,lp/r,r/p} \draw[arr] (\a)--(\b);
+  \end{tikzpicture}
+
+  \bigskip
+  \begin{columns}[T]
+    \begin{column}{.48\textwidth}
+      \begin{itemize}
+        \item Access code \code{E15AE893} (32 bits), then the packet length (64\,B; QPSK 208\,B) twice as 16-bit words.
+        \item Per mode the launcher sets $f_s$, the resampling factor, the filter cut-off and the TX bandwidth;
+              for QPSK also the constellation and the 204-byte packet length.
+      \end{itemize}
+    \end{column}
+    \begin{column}{.48\textwidth}
+      \begin{block}{Implementation rule}
+        The flowgraph that worked on the radios on 8 Oct is \emph{copied and patched} per mode, never regenerated
+        from the \code{.grc}, which had diverged (different resampler, 20\,MHz bandwidth).
+        The as-run flowgraphs are exported to \code{grc\_as\_run/}.
+      \end{block}
+    \end{column}
+  \end{columns}
+  \note[item]{On air: 4\,B access code + 4\,B length field + 60\,B frame + 4\,B CRC = 72\,B (BPSK); 8 + 204 + 4 = 216\,B (QPSK).}
+  \note[item]{Bursts are delimited by filler frames in the sample stream (lead-in, trail), not by \code{tx\_sob}/\code{tx\_eob} tags; timed transmission (\code{tx\_time}) would require MAC logic in C++ blocks (further work).}
+  \note[item]{The launcher checks every generated copy for the expected blocks and parameters (backup: flowgraph copies).}
+\end{frame}
+
+\begin{frame}[label=t-rx]{Receiver flowgraph and the impairment each block removes}
+  \centering
+  \begin{tikzpicture}[node distance=2.4mm]
+    \node[dev] (p) {Pluto\\source};
+    \node[blk,right=of p] (r) {resampler\\$\downarrow$};
+    \node[blk,right=of r] (agc) {AGC};
+    \node[blk,right=of agc] (fll) {FLL\\band-edge};
+    \node[blk,right=of fll] (ts) {symbol\\sync};
+    \node[blk,right=of ts] (cos) {Costas\\loop};
+    \node[blk,right=of cos] (dec) {decide,\\diff.\ dec.};
+    \node[add,right=of dec] (ps) {packet\\sync};
+    \node[blk,right=of ps] (crc) {CRC\\check};
+    \node[dev,right=of crc] (z) {ZMQ PUB\\:5556};
+    \foreach \a/\b in {p/r,r/agc,agc/fll,fll/ts,ts/cos,cos/dec,dec/ps,ps/crc,crc/z} \draw[arr] (\a)--(\b);
+    \node[add,below=5mm of r,font=\tiny] (lv) {level tap :5557};
+    \draw[arr] (r)--(lv);
+  \end{tikzpicture}
+
+  \medskip
+  \footnotesize
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    Impairment & Symptom & Handled by \\
+    \midrule
+    unknown signal level, near--far & clipping, or signal lost in noise & RX gain (fixed or per node), AGC \\
+    carrier frequency offset & rotating constellation & FLL band-edge, then Costas loop \\
+    symbol timing, clock offset & smeared points & Mueller \& M\"uller symbol sync (all modes) \\
+    phase ambiguity & all bits inverted & differential coding \\
+    unknown frame start & nothing decoded & access code + packet sync \\
+    noise, interference & isolated bit errors & CRC-32 detects, ARQ resends \\
+    no RX matched filter & ISI, $\approx$6\,dB more noise & accepted: SNR 19--26\,dB $\gg$ 12\,dB \\
+    \bottomrule
+  \end{tabular}
+  \src{Packet sync and level tap (highlighted) are added by the launcher to every copy.}
+  \say{The receiver is a chain of standard GNU Radio blocks, each removing one impairment: level, frequency offset, timing and phase; then our packet sync finds the packets and the CRC check drops damaged ones.}
+  \note[item]{Order: coarse frequency correction (FLL) works on samples and comes first; the Costas loop works on symbols and follows timing recovery. QPSK copies add a first Costas loop (order 4) between the FLL and the symbol sync.}
+  \note[item]{\emph{Why no matched filter?} Both hardware tests that included one failed (8 and 15 Oct; cause not found). In the model a matched filter gains about 6\,dB (noise bandwidth 4$\times$ smaller); it is the next receiver improvement.}
+  \note[item]{Pilot SNR 19--26\,dB: the 384k QPSK trials of 27 Nov and 1 Dec (uplink and downlink).}
+  \note[item]{The level tap reports the received level in dBFS before the AGC; it drives the hub's gain control and the diagnostics.}
+  \note[item]{\emph{AGC and manual gain together?} The analogue RX gain prevents ADC clipping and is set by the hub; the digital AGC normalises amplitude for the loops.}
+  \note[item]{\emph{No equaliser?} The channel is flat at these bandwidths (see the modulation slide).}
+\end{frame}
+
+\begin{frame}{Fixed-length packet synchronisation}
+  \begin{columns}[T]
+    \begin{column}{.52\textwidth}
+      \begin{algorithm}[H]
+        \scriptsize
+        \caption{Packet sync (\code{\_RsSyncCore})}
+        \KwIn{decoded bit stream}
+        \ForEach{bit position $k$}{
+          \If{$d_H(\text{bits}[k..k{+}31],\ \text{access code})\le1$}{
+            \If{$d_H(\text{next 32 bits},\ \text{``64,64''})\le3$}{
+              output exactly 512 bits (QPSK: 1664)\;
+              $k\leftarrow k+$ frame length\;
+            }
+          }
+        }
+      \end{algorithm}
+      {\footnotesize Random data match the code with $\le1$ error with probability
+      $33/2^{32}\approx 8\times10^{-9}$ per position.}
+    \end{column}
+    \begin{column}{.45\textwidth}
+      \textbf{Replacement of the stock block}\\
+      GNU Radio's \code{correlate\_access\_code\_bb\_ts} relies on the received length field.
+      On 13 Oct one corrupted length (\code{0x8040}) made the next block wait for 262\,656 bits,
+      and the hub's receiver stalled until it was restarted.
+
+      \medskip
+      All frames of a mode have the same length, so the header is compared with that value
+      and the block never waits for more.
+
+      \medskip
+      {\footnotesize A summary every 60\,s (frames found, damaged headers) is written to \code{flowgraph.log}.}
+    \end{column}
+  \end{columns}
+  \note[item]{Thresholds: access code at most 1 bit error in 32; length field at most 3 in 32.}
+  \note[item]{False synchronisation on random data: $7.7\times10^{-9}$ per bit position from the code alone, about $10^{-14}$ with the length check; a false sync would still be rejected by CRC-32.}
+  \note[item]{\code{0x8040} = 32\,832 bytes = 262\,656 bits.}
+  \note[item]{Hardware run of 13 Oct, 15:12: the block recovered 21 frames with damaged headers; no stall.}
+\end{frame}
+
+\begin{frame}{Receiver changes for QPSK}
+  \begin{columns}[T]
+    \begin{column}{.50\textwidth}
+      \scriptsize
+      \begin{tabular}{@{}lll@{}}
+        \toprule
+        Block & BPSK & QPSK \\
+        \midrule
+        Costas before timing & none & order 4 \\
+        timing & M\&M & M\&M \\
+        Costas after timing & order 2 & order 4 \\
+        matched filter & none & none \\
+        decisions & 2 points & 4 points \\
+        decoding & diff.\ mod 2 & diff.\ mod 4, map 0132 \\
+        lead-in filler & \code{0x55} & \code{55 55} + PN bytes \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{.46\textwidth}
+      \footnotesize
+      \textbf{Timing recovery.} The chain recovers timing \emph{before} carrier phase, and
+      M\&M is decision-directed: with four points and an unlocked carrier it failed near $45^\circ$ phase error
+      ($\approx$66\,\% symbol errors in our model even at 20\,dB). Since v32 a first Costas loop corrects the phase
+      before the symbol sync; QPSK is then clean from about 12\,dB per sample in the model.
+
+      \medskip
+      \textbf{Lead-in filler.} \code{0x55} under DQPSK is a constant phase step, i.e.\ a tone at $R_s/4$,
+      which pulled the FLL off frequency during every lead-in.
+    \end{column}
+  \end{columns}
+  \medskip
+  \src{20 Nov 14:52: 768k QPSK set by hand ran 20\,min with three nodes; 11.6\,MB video at up to 30\,kB/s.}
+  \backup{bk-ted}
+  \note[item]{The first Costas loop runs on samples (4 per symbol), so its bandwidth is divided by sps to match the symbol-rate loop after timing.}
+  \note[item]{\code{0x55} = 01010101: every dibit is 01, so every symbol advances the phase by $90^\circ$, a spectral line at $R_s/4$.}
+  \note[item]{Correction: v3 of these slides and the Day 1 lecture said ``RRC matched filter + Gardner''. That was the v31 experiment, which decoded nothing on the radios on 15 Oct; it survives only as \opt{rx-mf}.}
+  \note[item]{\emph{Why not Gardner?} See the backup: M\&M's error grows with the amplitude, Gardner's with its square, and our AGC amplifies at most 2$\times$; timing noise differs by only about 1\,dB.}
+  \note[item]{\emph{768k QPSK ran 20 min on 20 Nov; why not on the ladder?} On 27 Nov, at 768k set by hand, the hub decoded no uplink three times, for 12, 68 and 97\,s; the cause is not yet identified.}
+\end{frame}
+
+\begin{frame}{Receive gain and the near--far problem}
+  \begin{columns}[c]
+    \begin{column}{.38\textwidth}
+      \centering
+      \begin{tikzpicture}[yscale=.12,xscale=1]
+        \fill[accent!15] (0,0) rectangle (1.2,-5);
+        \fill[navy!10] (0,-8) rectangle (1.2,-25);
+        \draw[->] (0,-32)--(0,3) node[above,font=\tiny]{dBFS};
+        \foreach \y in {0,-10,-20,-30} \draw (-.08,\y)--(.08,\y) node[left=2mm,font=\tiny]{\y};
+        \node[right,font=\tiny,text=mid] at (1.2,-21) {working range};
+        \draw[accent,thick] (0,1)--(1.2,1) node[right,font=\tiny,align=left]{A, 20 Nov: $+1$ (clips)};
+        \draw[navy,thick,dashed] (0,-10)--(1.2,-10) node[right,font=\tiny]{target $-10$};
+        \draw[navy,thick] (0,-15)--(1.2,-15) node[right,font=\tiny]{B: $-15$};
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{.60\textwidth}
+      \small
+      \begin{itemize}
+        \item The hub receives the nodes in turn, each with its own path loss.
+        \item The AD9363 fast-attack AGC follows the previous burst (hub decoded nothing, 20 Nov 13:17),
+              so the hub sets the gain itself.
+        \item With one fixed gain for all, a node at 0\,dBFS clips the ADC and loses its replies
+              (A answered 46\,\% of polls on 20 Nov).
+        \item \textbf{Main remedy: automatic gain} (\opt{auto-gain}, Sec.~\ref{sec:robust}): polling tells the hub
+              who replies next, so it sets that node's gain before its poll (one gain while all lie within 20\,dB).
+        \item Beyond its range: distance, antenna orientation, or \opt{tx-atten} at the loud node.
+      \end{itemize}
+      \medskip
+      {\footnotesize Working range for BPSK bursts: about $-25$ to $-8$\,dBFS.}
+    \end{column}
+  \end{columns}
+  \note[item]{Target level of the automatic gain: $-10$\,dBFS.}
+  \note[item]{Polling makes per-node gain possible: the hub knows which node replies next.}
+  \note[item]{Correction: v4 of these slides and the Day 1 lecture listed only distance, orientation and \opt{tx-atten} as remedies, and Day 1 said the hub has one gain for all nodes. With \opt{auto-gain} (used in the demo) the gain is set per node when the levels differ by more than 20\,dB.}
+  \note[item]{\emph{Automatic transmit power control at the nodes?} Not implemented; the hub suggests \opt{tx-atten} for a node that clips.}
+\end{frame}

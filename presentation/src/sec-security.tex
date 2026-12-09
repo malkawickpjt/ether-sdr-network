@@ -1,0 +1,118 @@
+% ===========================================================================
+\section[Security]{Security}\label{sec:sec}
+% ===========================================================================
+
+\begin{frame}[label=t-keys]{Keys and their scope}
+  \begin{columns}[c]
+    \begin{column}{.52\textwidth}
+      \centering
+      \begin{tikzpicture}[st/.style={draw=navy!70,fill=lightnavy,rounded corners=1pt,minimum width=18mm,minimum height=9mm,font=\scriptsize,align=center}]
+        \node[st] (A) at (0,0) {Node A\\RSA-2048};
+        \node[st,fill=navy!85,text=white] (E) at (2.8,1.8) {Hub E\\RSA-2048};
+        \node[st] (B) at (5.6,0) {Node B\\RSA-2048};
+        \draw[navy,thick] (A) -- node[sloped,above,font=\tiny]{session key A--E} (E);
+        \draw[navy,thick] (E) -- node[sloped,above,font=\tiny]{session key B--E} (B);
+        \draw[accent,thick,dashed] (A) -- node[below,font=\tiny,align=center]{pair key A--B (KREQ/KREP),\\relayed by E as ciphertext} (B);
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{.46\textwidth}
+      \begin{description}[RSA-OAEP]
+        \item[RSA-OAEP] SHA-256 padding; encrypts one 32-byte key for one station.
+        \item[Fernet] AES-128-CBC with random IV, then HMAC-SHA256 over version, time, IV and ciphertext.
+              A modified bit or a wrong key causes rejection, never a wrong plaintext.
+        \item[Broadcast] not encrypted (no group key).
+      \end{description}
+    \end{column}
+  \end{columns}
+  \medskip
+  Message to the hub's user: A--E key. Message A $\to$ B: A--B pair key (end to end; E cannot decrypt it).
+  \src{Python \code{cryptography} package; ciphertext sent as raw bytes, not base64 (25\,\% less air time).}
+  \say{Every station has an RSA key pair. A joining node gets a session key with the hub, and two nodes agree on a pair key, so a message between nodes is encrypted end to end and the hub relays only ciphertext.}
+  \note[item]{The 32-byte Fernet key consists of a 16-byte HMAC key and a 16-byte AES key.}
+  \note[item]{Overhead per encrypted message: \code{ENC:} plus the Fernet token, up to 77\,B (version, timestamp, IV, padding, HMAC).}
+  \note[item]{\emph{Why AES-128?} Fixed by the Fernet specification; 128-bit security is adequate here.}
+  \note[item]{\emph{Why RSA key transport rather than (EC)DH?} Directly available in the library; RSA-2048 gives about 112-bit security. Diffie--Hellman would add forward secrecy (further work).}
+\end{frame}
+
+\begin{frame}{Joining and key exchange with the hub}
+  \begin{columns}[T]
+    \begin{column}{.47\textwidth}
+      \centering
+      \begin{tikzpicture}[y=-5.2mm,font=\tiny]
+        \node[font=\scriptsize\bfseries] at (0,0) {Node A}; \node[font=\scriptsize\bfseries] at (3.6,0) {Hub E};
+        \draw[mid] (0,.5)--(0,8.4); \draw[mid] (3.6,.5)--(3.6,8.4);
+        \draw[arr] (3.6,1)--(0,1) node[midway,above]{probe: POLL, $G$=0, lead-in 6};
+        \draw[darr,accent] (0,2)--(3.6,2) node[midway,above]{END $\Rightarrow$ A is online};
+        \draw[arr] (3.6,3)--(0,3) node[midway,above]{POLL with a grant};
+        \draw[darr,accent] (0,4)--(3.6,4) node[midway,above]{REQ: your public key};
+        \draw[arr] (3.6,5)--(0,5) node[midway,above]{PUB: RSA-2048 public key};
+        \draw[darr,accent] (0,6.2)--(3.6,6.2) node[midway,above]{AES: $\mathrm{OAEP}_{pk_E}(K)$, 256\,B};
+        \draw[arr] (3.6,7.4)--(0,7.4) node[midway,above]{held messages, under $K$};
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{.50\textwidth}
+      \small
+      \begin{itemize}\setlength{\itemsep}{1pt}
+        \item The node initiates the exchange, since only the node knows that it has restarted.
+        \item Hybrid scheme: RSA transports the key once; Fernet protects all further traffic (RSA is limited to the modulus size and slow).
+        \item Each step is a short ARQ session; a lost frame is resent.
+        \item If the HMAC check fails (usually a key change after a restart, not an attack), the message is \emph{held}, the hub requests a new exchange and then decrypts it: a key change causes a delay, not a loss.
+        \item After joining, the node sends its user name (NAME); the hub keeps names unique and distributes the list (NMS).
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \note[item]{256\,B: one RSA-2048 block carrying the 32-byte session key $K$.}
+  \note[item]{The hub also sees the restart through a changed epoch in END and then expects a new exchange.}
+  \note[item]{Join times measured on 20 Nov: B 16\,s; A 44\,s (mode search); C 66\,s (not listed in \opt{nodes}).}
+\end{frame}
+
+\begin{frame}{End-to-end encryption between nodes}
+  \begin{columns}[T]
+    \begin{column}{.47\textwidth}
+      \centering
+      \begin{tikzpicture}[y=-5.4mm,font=\tiny]
+        \foreach \x/\n in {0/A,2.3/E,4.6/B} {\node[font=\scriptsize\bfseries] at (\x,0) {\n}; \draw[mid] (\x,.5)--(\x,7.3);}
+        \draw[darr,accent] (0,1)--(2.3,1) node[midway,above]{KREQ($pk_A$)};
+        \draw[arr] (2.3,1.6)--(4.6,1.6) node[midway,above]{forwarded};
+        \draw[darr,accent] (4.6,3)--(2.3,3) node[midway,above]{KREP: $\mathrm{OAEP}_{pk_A}(K_{AB})$};
+        \draw[arr] (2.3,3.6)--(0,3.6) node[midway,above]{forwarded};
+        \draw[darr,accent] (0,5.2)--(2.3,5.2) node[midway,above]{ENC under $K_{AB}$};
+        \draw[arr] (2.3,5.8)--(4.6,5.8) node[midway,above]{relayed unchanged};
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{.50\textwidth}
+      \begin{itemize}
+        \item Without a pair key, the hub would decrypt and re-encrypt every relayed message and could therefore read all of them.
+        \item If both nodes request at the same time, the node with the lower id generates the key.
+        \item If no reply arrives after several attempts, the sender is informed; the message is \emph{not} sent in plaintext.
+        \item The hub also relays the public keys, so a malicious hub could substitute them (man-in-the-middle). This is not detected at present.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \note[item]{The hub forwards KREQ and KREP like any other message; it never holds $K_{AB}$ in plaintext.}
+  \note[item]{Remedy for the man-in-the-middle risk: compare key fingerprints out of band, or pre-installed keys/certificates (next slide).}
+\end{frame}
+
+\begin{frame}{Security limitations}
+  \footnotesize
+  \begin{tabular}{@{}L{41mm}L{43mm}L{46mm}@{}}
+    \toprule
+    Exposure & Current state & Remedy \\
+    \midrule
+    content of a message to one station & protected (Fernet; end to end between nodes) & -- \\
+    content of a broadcast & in plaintext & group key, renewed when a node leaves \\
+    who communicates with whom, sizes, class, timing & visible in headers & difficult to hide: the hub schedules by them \\
+    a station posing as the hub & basic mode: key accepted as received & with \opt{failover}: original hub's key pinned, successors in a signed list (RSA-PSS) \\
+    hub substituting keys in KREQ/KREP & not detected & compare fingerprints out of band \\
+    replay of old messages & token carries a time, no age limit & age limit or sequence numbers \\
+    jamming & not addressed & physical-layer problem \\
+    \bottomrule
+  \end{tabular}
+
+  \bigskip
+  \normalsize
+  Scope: message content is protected against eavesdropping, the main risk on a shared band, with standard primitives.
+  Protection against active attackers requires authenticated station identities (pre-installed keys or certificates).
+  \note[item]{Threat model: passive eavesdroppers on the shared band. Active attacks are documented, not prevented.}
+  \note[item]{Fernet tokens include a timestamp; the receiver does not enforce a maximum age, so a recorded token could be replayed.}
+\end{frame}
